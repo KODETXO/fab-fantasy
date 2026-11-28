@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<meta name="theme-color" content="#0b1324">
+	<title>Fantasy Cadete Masculina Federada · Álava</title>
+	<meta name="description" content="Liga fantasy de la CADETE MASCULINA FEDERADA de Álava: resultados, clasificación, jugadores y quinteto fantasy con datos reales de basketaraba.com.">
+	<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23ff7a1a'/%3E%3Cpath d='M2 32h60M32 2v60M12 12c12 10 12 30 0 40M52 12c-12 10-12 30 0 40' stroke='%230b1324' stroke-width='3' fill='none'/%3E%3C/svg%3E">
+	<link rel="preconnect" href="https://fonts.googleapis.com">
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+	<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+	<link rel="stylesheet" href="assets/css/styles.css">
+</head>
+<body>
+	<header class="site-header">
+		<div class="wrap header-inner">
+			<a class="brand" href="#jornada">
+				<span class="brand-ball" aria-hidden="true"></span>
+				<span class="brand-text">
+					<strong>CMF FANTASY</strong>
+					<small>Cadete Masculina Federada · Álava</small>
+				</span>
+			</a>
+			<nav class="tabs" aria-label="Secciones">
+				<button class="tab" data-tab="jornada">Jornada</button>
+				<button class="tab" data-tab="clasificacion">Clasificación</button>
+				<button class="tab" data-tab="jugadores">Jugadores</button>
+				<button class="tab" data-tab="quinteto">Mi quinteto <span class="tab-badge" id="squadCount">0/5</span></button>
+				<button class="tab" data-tab="liga">Liga</button>
+			</nav>
+			<div class="account" id="account"></div>
+		</div>
+	</header>
+
+	<main id="view" class="wrap" aria-live="polite"></main>
+
+	<footer class="site-footer">
+		<div class="wrap footer-inner">
+			<p>Datos reales de la <strong>CADETE MASCULINA FEDERADA</strong> · Federación Alavesa de Baloncesto.</p>
+			<p class="muted">Fuente: <a href="https://www.basketaraba.com/actadigital/jornada" target="_blank" rel="noopener">basketaraba.com/actadigital</a> · Actualizado <span id="updatedAt">—</span></p>
+		</div>
+	</footer>
+
+	<div class="modal" id="playerModal" aria-hidden="true">
+		<div class="modal-backdrop" data-close></div>
+		<div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalName">
+			<button class="modal-close" data-close aria-label="Cerrar">&times;</button>
+			<div id="modalBody"></div>
+		</div>
+	</div>
+
+	<div class="toast" id="toast" role="status"></div>
+
+	<script src="assets/js/app.js"></script>
+</body>
+</html>
