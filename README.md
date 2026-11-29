@@ -1,4 +1,4 @@
-# CMF Fantasy — Cadete Masculina Federada (Álava)
+# FAB-Fantasy — Cadete Masculina Federada (Álava)
 
 Sitio fantasy para la liga **CADETE MASCULINA FEDERADA** de la Federación Alavesa de
 Baloncesto, con datos reales de [basketaraba.com](https://www.basketaraba.com/actadigital/jornada).
