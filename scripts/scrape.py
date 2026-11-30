@@ -18,6 +18,9 @@ import unicodedata
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+MADRID = ZoneInfo("Europe/Madrid")
 
 BASE = "https://www.basketaraba.com/actadigital"
 CATEGORY_ID = "6a2fbbb01e150"  # CADETE MASCULINA FEDERADA
@@ -402,6 +405,25 @@ def main() -> None:
     ]
     next_round = min((g["round"] for g in upcoming), default=last_played + 1)
 
+    # The federation only publishes the jornada date (no kickoff time until the
+    # acta exists), so the market closes at 00:00 peninsular time that day.
+    def kickoff(game: dict) -> datetime | None:
+        raw = clean(str(game.get("date") or game.get("calendarDate") or ""))
+        try:
+            return datetime.strptime(raw, "%d/%m/%Y").replace(tzinfo=MADRID)
+        except ValueError:
+            return None
+
+    first_next = [
+        kickoff(g) for g in all_games
+        if g["round"] == next_round and not g.get("played")
+    ]
+    first_next = [d for d in first_next if d is not None]
+    market_closes_at = (
+        min(first_next).astimezone(timezone.utc).isoformat(timespec="seconds")
+        if first_next else None
+    )
+
     payload = {
         "meta": {
             "league": "CADETE MASCULINA FEDERADA",
@@ -410,6 +432,7 @@ def main() -> None:
             "categoryId": CATEGORY_ID,
             "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "nextRound": next_round,
+            "marketClosesAt": market_closes_at,
             "scoring": {
                 "point": PT_PER_POINT,
                 "tripleBonus": BONUS_PER_TRIPLE,

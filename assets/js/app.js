@@ -118,6 +118,112 @@
 		return entry ? entry.fp : player.avgFp || 0;
 	}
 
+	// ------------------------------------------------------- mercado/jornada
+	const MADRID_TZ = "Europe/Madrid";
+
+	function madridOffset(date) {
+		const parts = {};
+		new Intl.DateTimeFormat("en-US", {
+			timeZone: MADRID_TZ,
+			hourCycle: "h23",
+			year: "numeric", month: "2-digit", day: "2-digit",
+			hour: "2-digit", minute: "2-digit", second: "2-digit",
+		}).formatToParts(date).forEach((p) => { parts[p.type] = p.value; });
+		const asUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+		return asUtc - date.getTime();
+	}
+
+	// dd/mm/yyyy (+ hora opcional) en horario peninsular.
+	function madridDate(dateStr, timeStr) {
+		const m = String(dateStr || "").match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+		if (!m) return null;
+		const t = String(timeStr || "").match(/^(\d{1,2}):(\d{2})/);
+		const guess = Date.UTC(+m[3], +m[2] - 1, +m[1], t ? +t[1] : 0, t ? +t[2] : 0);
+		return new Date(guess - madridOffset(new Date(guess)));
+	}
+
+	function marketInfo() {
+		const meta = state.data.meta;
+		const round = meta.nextRound;
+		const games = state.data.games.filter((g) => g.round === round);
+		let lockAt = meta.marketClosesAt ? new Date(meta.marketClosesAt) : null;
+		if (!lockAt || Number.isNaN(lockAt.getTime())) {
+			const dates = games
+				.map((g) => madridDate(g.date || g.calendarDate, g.time))
+				.filter(Boolean)
+				.sort((a, b) => a - b);
+			lockAt = dates[0] || null;
+		}
+		const first = games[0] || {};
+		return {
+			round,
+			date: first.date || first.calendarDate || "",
+			lockAt,
+			locked: Boolean(lockAt && Date.now() >= lockAt.getTime()),
+		};
+	}
+
+	function countdownText(target) {
+		const ms = target.getTime() - Date.now();
+		if (ms <= 0) return "Mercado cerrado";
+		const total = Math.floor(ms / 1000);
+		const days = Math.floor(total / 86400);
+		const h = Math.floor((total % 86400) / 3600);
+		const m = Math.floor((total % 3600) / 60);
+		const s = total % 60;
+		const clock = [h, m, s].map((n) => String(n).padStart(2, "0")).join(":");
+		return (days > 0 ? days + "d " : "") + clock;
+	}
+
+	let countdownTimer = null;
+
+	function startCountdown() {
+		clearInterval(countdownTimer);
+		countdownTimer = null;
+		const el = $("#countdownText");
+		if (!el) return;
+		const info = marketInfo();
+		if (!info.lockAt) return;
+		countdownTimer = setInterval(() => {
+			const node = $("#countdownText");
+			if (!node) {
+				clearInterval(countdownTimer);
+				countdownTimer = null;
+				return;
+			}
+			node.textContent = countdownText(info.lockAt);
+		}, 1000);
+	}
+
+	function countdownCard() {
+		const info = marketInfo();
+		if (!info.lockAt) return "";
+		return (
+			'<section class="countdown' + (info.locked ? " locked" : "") + '">' +
+				'<div class="countdown-main">' +
+					'<span class="countdown-kicker">Próxima jornada · J' + info.round +
+						(info.date ? " · " + esc(info.date) : "") + "</span>" +
+					'<strong id="countdownText">' + countdownText(info.lockAt) + "</strong>" +
+				"</div>" +
+				'<p class="countdown-note">' + (info.locked
+					? "La jornada ya está en juego: el mercado está cerrado hasta que terminen todos los partidos."
+					: "El mercado se cierra cuando empieza la jornada. Ficha a tu quinteto antes.") +
+				"</p>" +
+				'<button class="btn btn-sm btn-primary" data-goto="jugadores">Ir al mercado</button>' +
+			"</section>"
+		);
+	}
+
+	function marketNotice() {
+		const info = marketInfo();
+		if (!info.locked) return "";
+		return (
+			'<div class="alert"><b>Mercado cerrado.</b> La jornada ' + info.round +
+			" ya ha empezado; no se pueden hacer fichajes hasta que terminen todos los partidos." +
+			' <button class="btn btn-sm btn-ghost" data-goto="jornada">Ver jornada</button></div>'
+		);
+	}
+
 	function squadPoints(ids, captainId, useRound) {
 		return ids.reduce((sum, id) => {
 			const p = playerById(id);
@@ -425,17 +531,24 @@
 		try {
 			if (mode === "signup") {
 				const seed = guestSeed();
+				const locked = marketInfo().locked;
 				const groupId = seed.groupId || String(data.get("groupId") || "");
 				if (!groupId) throw new Error("Elige el grupo de tu primer equipo");
 				const payload = await api("/auth/signup", {
 					method: "POST",
-					body: JSON.stringify({ email, password, nickname, groupId, players: seed.players, captain: seed.captain }),
+					body: JSON.stringify({
+						email, password, nickname, groupId,
+						players: locked ? [] : seed.players,
+						captain: locked ? null : seed.captain,
+					}),
 				});
 				applySession(payload);
 				closeModal();
-				if (seed.players.length) clearGuestSquad();
+				if (seed.players.length && !locked) clearGuestSquad();
 				updateSquadBadge();
-				toast(seed.players.length ? "Cuenta creada. Tu quinteto se ha guardado" : "Cuenta creada. ¡A fichar!");
+				toast(locked
+					? "Cuenta creada. Mercado cerrado: ficha cuando termine la jornada"
+					: seed.players.length ? "Cuenta creada. Tu quinteto se ha guardado" : "Cuenta creada. ¡A fichar!");
 				go("quinteto");
 			} else {
 				const payload = await api("/auth/login", {
@@ -464,6 +577,10 @@
 	function addPlayer(id) {
 		const p = playerById(id);
 		if (!p) return;
+		if (marketInfo().locked) {
+			toast("Mercado cerrado: la jornada ya está en juego");
+			return;
+		}
 		if (state.user && !squad.id) {
 			toast("Crea un equipo antes de fichar jugadores");
 			return;
@@ -586,6 +703,7 @@
 
 		return (
 			renderHero() +
+			countdownCard() +
 			'<div class="section-head"><h2>Próxima jornada</h2>' +
 				'<span class="sub">Jornada ' + meta.nextRound + " · " + esc((gamesForRound(meta.nextRound)[0] || {}).date || "") + "</span></div>" +
 			'<div class="grid-2">' +
@@ -697,7 +815,8 @@
 
 	function viewJugadores() {
 		const list = filteredPlayers();
-		const canFichar = !state.user || !!squad.id;
+		const market = marketInfo();
+		const canFichar = (!state.user || !!squad.id) && !market.locked;
 		const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
 		if (state.page >= pages) state.page = 0;
 		const slice = list.slice(state.page * PAGE_SIZE, state.page * PAGE_SIZE + PAGE_SIZE);
@@ -719,7 +838,7 @@
 		const rows = slice.map((p) => {
 			const team = { name: p.team, logo: (teamById(p.teamId) || {}).logo };
 			const inSquad = squad.players.includes(p.id);
-			const addLabel = inSquad ? "En tu equipo" : canFichar ? "Fichar" : "Sin equipo";
+			const addLabel = inSquad ? "En tu equipo" : market.locked ? "Mercado cerrado" : canFichar ? "Fichar" : "Sin equipo";
 			return (
 				"<tr>" +
 					'<td class="left"><div class="player-cell" data-player="' + esc(p.id) + '">' +
@@ -740,6 +859,7 @@
 
 		return (
 			'<div class="section-head"><h2>Mercado de jugadores</h2><span class="sub">' + list.length + " jugadores</span></div>" +
+			marketNotice() +
 			squadNotice() +
 			'<div class="toolbar">' +
 				'<input class="search" id="searchInput" type="search" placeholder="Buscar jugador o equipo…" value="' + esc(state.search) + '">' +
@@ -817,6 +937,7 @@
 			);
 		}
 		const used = usedCredits();
+		const market = marketInfo();
 		const remaining = meta.budget - used;
 		const pct = Math.min(100, (used / meta.budget) * 100);
 		const complete = squad.players.length === meta.squadSize;
@@ -862,6 +983,8 @@
 		return (
 			'<div class="section-head"><h2>Mi quinteto</h2><span class="sub">Jornada ' + meta.nextRound + " · " + esc((gamesForRound(meta.nextRound)[0] || {}).date || "") + "</span></div>" +
 			teamBar() +
+			marketNotice() +
+			'<div class="badge-line">' + (market.locked ? "Mercado cerrado" : "Mercado abierto") + "</div>" +
 			'<div class="budget-bar">' +
 				'<div class="budget-num">' + remaining + "<small>Créditos libres</small></div>" +
 				'<div class="budget-track' + (remaining < 0 ? " over" : "") + '"><i style="width:' + pct + '%"></i></div>' +
@@ -1306,9 +1429,11 @@
 			'<div class="toolbar" style="margin-top:18px">' +
 				(inSquad
 					? '<button class="btn btn-danger" data-remove="' + esc(id) + '">Quitar del quinteto</button>'
-					: state.user && !squad.id
-						? '<button class="btn btn-ghost" disabled title="Crea un equipo antes de fichar">Sin equipo</button>'
-						: '<button class="btn btn-primary" data-add="' + esc(id) + '">Fichar por ' + p.price + " créditos</button>") +
+					: marketInfo().locked
+						? '<button class="btn btn-ghost" disabled title="El mercado está cerrado">Mercado cerrado</button>'
+						: state.user && !squad.id
+							? '<button class="btn btn-ghost" disabled title="Crea un equipo antes de fichar">Sin equipo</button>'
+							: '<button class="btn btn-primary" data-add="' + esc(id) + '">Fichar por ' + p.price + " créditos</button>") +
 				'<button class="btn btn-ghost" data-close>Cerrar</button>' +
 			"</div>";
 
@@ -1333,6 +1458,7 @@
 			state.tab === "quinteto" ? viewQuinteto() :
 			state.tab === "liga" ? viewLiga() :
 			viewJornada();
+		startCountdown();
 	}
 
 	function go(tab) {

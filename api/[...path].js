@@ -18,6 +18,7 @@ import {
 	ALL_GROUPS_ID, groupById, groupLabel, defaultTeamName, validateSquad, validateTeamName,
 } from "./_lib/squads.js";
 import { teamScore } from "./_lib/score.js";
+import { marketLock, marketClosedError } from "./_lib/market.js";
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -188,7 +189,10 @@ async function createTeam(userId, groupId, name, squad) {
 	const group = groupById(groupId);
 	if (!group) throw Object.assign(new Error("Elige un grupo válido"), { status: 400 });
 
-	const check = validateSquad(groupId, (squad && squad.players) || [], (squad && squad.captain) || null);
+	const incoming = (squad && squad.players) || [];
+	if (incoming.length && marketLock().locked) throw marketClosedError();
+
+	const check = validateSquad(groupId, incoming, (squad && squad.captain) || null);
 	if (check.error) throw Object.assign(new Error(check.error), { status: 400 });
 
 	const id = randomUUID();
@@ -211,6 +215,9 @@ async function updateTeam(user, teamId, body) {
 		"captain" in body ? body.captain : team.captain,
 	);
 	if (check.error) throw Object.assign(new Error(check.error), { status: 400 });
+	// Con el mercado cerrado se puede quitar jugadores, pero no fichar nuevos.
+	const added = check.players.filter((id) => !(team.players || []).includes(id));
+	if (added.length && marketLock().locked) throw marketClosedError();
 
 	const updated = await query(
 		`update teams

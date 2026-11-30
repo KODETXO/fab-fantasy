@@ -2,8 +2,10 @@ name: Actualizar datos de la liga
 
 on:
   schedule:
-    # Todos los lunes a las 06:00 UTC (08:00 en España en invierno).
-    - cron: "0 6 * * 1"
+    # Durante el fin de semana (días de partido) se comprueba cada hora.
+    - cron: "0 7-23 * * 6,0"
+    # Resto de la semana, una vez al día para recoger aplazamientos.
+    - cron: "0 6 * * 1-5"
   workflow_dispatch:
 
 permissions:
@@ -25,11 +27,21 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Recuperar la caché de actas
+        uses: actions/cache@v4
+        with:
+          path: .cache
+          key: league-cache-${{ github.run_id }}
+          restore-keys: |
+            league-cache-
+
       - name: Regenerar la instantánea
         run: |
-          # El scraper cachea el HTML en .cache/ con claves fijas; sin borrarla
-          # reutilizaría la jornada anterior y no vería los resultados nuevos.
-          rm -rf .cache
+          mkdir -p .cache
+          # Las actas ya jugadas no cambian: se conservan. Calendario,
+          # clasificación y jornada se refrescan siempre para ver resultados.
+          find .cache -maxdepth 1 -type f \
+            \( -name 'jornada_cat.html' -o -name 'clasif_*.html' -o -name 'cal_*.html' \) -delete
           python3 scripts/scrape.py
 
       - name: Comprobar que la instantánea no está vacía
@@ -45,14 +57,44 @@ jobs:
           print(f"OK: {len(data['games'])} partidos, {len(data['players'])} jugadores")
           PY
 
-      - name: Commit y push si hay cambios
+      - name: Decidir si la jornada ya ha terminado
+        id: gate
         run: |
-          if [ -z "$(git status --porcelain -- data assets/logos)" ]; then
-            echo "Sin cambios en los datos; no se despliega nada."
+          python3 - <<'PY'
+          import json
+          import subprocess
+          import sys
+
+          with open("data/league.json", encoding="utf-8") as fh:
+              new = json.load(fh)
+          old = json.loads(subprocess.check_output(["git", "show", "HEAD:data/league.json"], text=True))
+
+          latest = max((g["round"] for g in new["games"] if g.get("played")), default=0)
+          round_games = [g for g in new["games"] if g["round"] == latest]
+          played = sum(1 for g in round_games if g.get("played"))
+          if not round_games or played != len(round_games):
+              print(f"Jornada {latest} en juego ({played}/{len(round_games)} partidos); no se publica todavía.")
+              sys.exit(0)
+
+          # El timestamp de generación cambia en cada ejecución y no es un dato.
+          for doc in (new, old):
+              doc.get("meta", {}).pop("generatedAt", None)
+          if new == old:
+              print(f"Jornada {latest} terminada, pero no hay cambios que publicar.")
+              sys.exit(0)
+
+          print(f"Jornada {latest} terminada ({played}/{len(round_games)} partidos): se publica.")
+          open(".deploy", "w", encoding="utf-8").write("1")
+          PY
+
+      - name: Commit y push
+        run: |
+          if [ ! -f .deploy ]; then
+            echo "Nada que publicar."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/league.json assets/logos
-          git commit -m "Actualiza datos de la liga ($(date -u +%Y-%m-%d))"
+          git commit -m "Actualiza datos de la jornada ($(date -u +%Y-%m-%d))"
           git push

@@ -90,11 +90,11 @@ las actas de los partidos jugados, calcula los puntos fantasy y escribe
 `data/league.json` (y los escudos en `assets/logos/`). Guarda una caché en `.cache/`
 para no repetir peticiones.
 
-En producción esto se hace solo: el workflow
-`.github/workflows/update-data.yml` ejecuta el scraper **todos los lunes a las 06:00 UTC**
-y, si la instantánea cambia, hace commit y push a `master`, lo que dispara el despliegue
-de Vercel. También se puede lanzar a mano desde *Actions → Actualizar datos de la liga →
-Run workflow*.
+En producción esto se hace solo: el workflow `.github/workflows/update-data.yml`
+comprueba los datos **cada hora los fines de semana** (y una vez al día el resto de la
+semana), pero solo publica cuando han terminado **todos los partidos de la jornada más
+reciente**; entonces hace commit y push a `master`, lo que dispara el despliegue de Vercel.
+También se puede lanzar a mano desde *Actions → Actualizar datos de la liga → Run workflow*.
 
 ## Puntuación fantasy
 
