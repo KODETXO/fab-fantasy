@@ -1,0 +1,58 @@
+name: Actualizar datos de la liga
+
+on:
+  schedule:
+    # Todos los lunes a las 06:00 UTC (08:00 en España en invierno).
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-league-data
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v4
+
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Regenerar la instantánea
+        run: |
+          # El scraper cachea el HTML en .cache/ con claves fijas; sin borrarla
+          # reutilizaría la jornada anterior y no vería los resultados nuevos.
+          rm -rf .cache
+          python3 scripts/scrape.py
+
+      - name: Comprobar que la instantánea no está vacía
+        run: |
+          python3 - <<'PY'
+          import json
+
+          with open("data/league.json", encoding="utf-8") as fh:
+              data = json.load(fh)
+          assert data.get("meta", {}).get("nextRound"), "falta nextRound"
+          assert data.get("games"), "la instantánea no tiene partidos"
+          assert data.get("players"), "la instantánea no tiene jugadores"
+          print(f"OK: {len(data['games'])} partidos, {len(data['players'])} jugadores")
+          PY
+
+      - name: Commit y push si hay cambios
+        run: |
+          if [ -z "$(git status --porcelain -- data assets/logos)" ]; then
+            echo "Sin cambios en los datos; no se despliega nada."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/league.json assets/logos
+          git commit -m "Actualiza datos de la liga ($(date -u +%Y-%m-%d))"
+          git push
