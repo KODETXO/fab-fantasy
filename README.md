@@ -87,8 +87,10 @@ python3 scripts/scrape.py
 
 El scraper lee los grupos de la categoría, el calendario y la clasificación, descarga
 las actas de los partidos jugados, calcula los puntos fantasy y escribe
-`data/league.json` (y los escudos en `assets/logos/`). Guarda una caché en `.cache/`
-para no repetir peticiones.
+`data/league.json` (y los escudos en `assets/logos/`). Del apartado «jornada» toma
+además la fecha, la hora y la pista reales de los próximos partidos (incluidos los
+aplazamientos), que son los que fijan el cierre del mercado. Guarda una caché en
+`.cache/` para no repetir peticiones.
 
 En producción esto se hace solo: el workflow `.github/workflows/update-data.yml`
 comprueba los datos **cada hora los fines de semana** (y una vez al día el resto de la

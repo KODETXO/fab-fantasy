@@ -155,10 +155,17 @@
 			lockAt = dates[0] || null;
 		}
 		const first = games[0] || {};
+		const closesLabel = lockAt
+			? new Intl.DateTimeFormat("es-ES", {
+				timeZone: MADRID_TZ, weekday: "short", day: "numeric", month: "short",
+				hour: "2-digit", minute: "2-digit",
+			}).format(lockAt)
+			: "";
 		return {
 			round,
 			date: first.date || first.calendarDate || "",
 			lockAt,
+			closesLabel,
 			locked: Boolean(lockAt && Date.now() >= lockAt.getTime()),
 		};
 	}
@@ -207,7 +214,7 @@
 				"</div>" +
 				'<p class="countdown-note">' + (info.locked
 					? "La jornada ya está en juego: el mercado está cerrado hasta que terminen todos los partidos."
-					: "El mercado se cierra cuando empieza la jornada. Ficha a tu quinteto antes.") +
+					: "Cierre de fichajes: " + esc(info.closesLabel) + ". Después, mercado cerrado hasta que acabe la jornada.") +
 				"</p>" +
 				'<button class="btn btn-sm btn-primary" data-goto="jugadores">Ir al mercado</button>' +
 			"</section>"
@@ -218,8 +225,8 @@
 		const info = marketInfo();
 		if (!info.locked) return "";
 		return (
-			'<div class="alert"><b>Mercado cerrado.</b> La jornada ' + info.round +
-			" ya ha empezado; no se pueden hacer fichajes hasta que terminen todos los partidos." +
+			'<div class="alert"><b>Mercado cerrado.</b> La jornada ya está en juego; ' +
+			"no se pueden hacer fichajes hasta que terminen todos los partidos." +
 			' <button class="btn btn-sm btn-ghost" data-goto="jornada">Ver jornada</button></div>'
 		);
 	}

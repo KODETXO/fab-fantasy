@@ -66,8 +66,7 @@ def slugify(text: str) -> str:
 
 
 # ---------------------------------------------------------------- groups
-def discover_groups() -> list[dict]:
-    html = fetch(f"ajax/dameJornada.php?live=1&categoria={CATEGORY_ID}", "jornada_cat.html")
+def discover_groups(html: str) -> list[dict]:
     groups = []
     # The site escapes quotes inside the inline handlers (\'), so capture the
     # first hex id that follows verClasificacion(.
@@ -78,6 +77,33 @@ def discover_groups() -> list[dict]:
         if not any(g["id"] == gid for g in groups):
             groups.append({"id": gid, "name": name, "rawName": name})
     return groups
+
+
+# ------------------------------------------------------- upcoming schedule
+def parse_live_schedule(html: str) -> dict[tuple[str, str], dict]:
+    """Upcoming matches from the "jornada" tab: real date, time and venue.
+
+    The calendar only knows the jornada date, so this section is authoritative
+    for the next matches (including postponed games and their kickoff times).
+    """
+    schedule: dict[tuple[str, str], dict] = {}
+    for block in re.split(r'<article class="partido[^"]*"', html)[1:]:
+        badge = re.search(r'<span class="badge[^"]*">([^<]+)<', block)
+        hora = re.search(r'<span class="hora">([^<]+)<', block)
+        pista = re.search(r'<span class="pista">(.*?)</span>', block, re.S)
+        teams = list(dict.fromkeys(re.findall(r'href="equipo/[0-9a-f]+/([0-9a-f]+)"', block)))
+        if not badge or len(teams) < 2:
+            continue
+        day_month = re.search(r'(\d{1,2})/(\d{1,2})', clean(badge.group(1)))
+        if not day_month:
+            continue
+        schedule[tuple(sorted(teams[:2]))] = {
+            "day": int(day_month.group(1)),
+            "month": int(day_month.group(2)),
+            "time": clean(hora.group(1)) if hora else "",
+            "venue": clean(pista.group(1)) if pista else "",
+        }
+    return schedule
 
 
 # ---------------------------------------------------------------- standings
@@ -266,7 +292,10 @@ def main() -> None:
     os.makedirs(os.path.dirname(DATA_PATH), exist_ok=True)
     logos: dict[str, str] = {}
 
-    groups = discover_groups()
+    jornada_html = fetch(
+        f"ajax/dameJornada.php?live=1&categoria={CATEGORY_ID}", "jornada_cat.html"
+    )
+    groups = discover_groups(jornada_html)
     if not groups:
         raise SystemExit("No groups found for the category")
     print(f"Groups: {[g['name'] for g in groups]}")
@@ -320,6 +349,23 @@ def main() -> None:
                     group_ids.add(g[side]["id"])
         group["teams"] = sorted(group_ids)
         out_groups.append(group)
+
+    # Real date/time/venue for the next matches, straight from the jornada tab.
+    live_schedule = parse_live_schedule(jornada_html)
+    for game in all_games:
+        if game.get("played"):
+            continue
+        info = live_schedule.get(tuple(sorted((game["local"]["id"], game["visitante"]["id"]))))
+        if not info:
+            continue
+        year = re.search(r"(\d{4})\s*$", str(game.get("calendarDate") or ""))
+        if year:
+            day, month = info["day"], info["month"]
+            game["date"] = f"{day:02d}/{month:02d}/{year.group(1)}"
+        if info["time"]:
+            game["time"] = info["time"]
+        if info["venue"]:
+            game["venue"] = info["venue"]
 
     # Box scores for played games
     played = [g for g in all_games if g.get("played")]
@@ -405,23 +451,26 @@ def main() -> None:
     ]
     next_round = min((g["round"] for g in upcoming), default=last_played + 1)
 
-    # The federation only publishes the jornada date (no kickoff time until the
-    # acta exists), so the market closes at 00:00 peninsular time that day.
+    # El mercado se cierra al empezar el primer partido pendiente. La hora sale
+    # del apartado "jornada"; si no la hay, se usa el inicio del día.
     def kickoff(game: dict) -> datetime | None:
         raw = clean(str(game.get("date") or game.get("calendarDate") or ""))
-        try:
-            return datetime.strptime(raw, "%d/%m/%Y").replace(tzinfo=MADRID)
-        except ValueError:
+        m = re.match(r"(\d{1,2})/(\d{1,2})/(\d{4})", raw)
+        if not m:
             return None
+        moment = datetime(int(m.group(3)), int(m.group(2)), int(m.group(1)), tzinfo=MADRID)
+        hm = re.match(r"(\d{1,2}):(\d{2})", clean(str(game.get("time") or "")))
+        if hm:
+            moment = moment.replace(hour=int(hm.group(1)), minute=int(hm.group(2)))
+        return moment
 
-    first_next = [
-        kickoff(g) for g in all_games
-        if g["round"] == next_round and not g.get("played")
+    first_upcoming = [
+        kickoff(g) for g in all_games if not g.get("played")
     ]
-    first_next = [d for d in first_next if d is not None]
+    first_upcoming = [d for d in first_upcoming if d is not None]
     market_closes_at = (
-        min(first_next).astimezone(timezone.utc).isoformat(timespec="seconds")
-        if first_next else None
+        min(first_upcoming).astimezone(timezone.utc).isoformat(timespec="seconds")
+        if first_upcoming else None
     )
 
     payload = {
