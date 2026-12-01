@@ -36,6 +36,11 @@
 		leagueCreateOpen: false,
 		leagueJoinOpen: false,
 		leagueCreateGroup: "",
+		liveMatches: [],
+		liveUpdatedAt: null,
+		liveLoaded: false,
+		liveLoading: false,
+		liveError: "",
 	};
 
 	let squad = { id: null, name: "Mi quinteto", groupId: null, players: [], captain: null };
@@ -142,37 +147,69 @@
 		return new Date(guess - madridOffset(new Date(guess)));
 	}
 
+	// Cada equipo se bloquea al empezar SU partido; el resto sigue en el mercado.
+	let teamLockCache = { at: 0, set: new Set() };
+
+	function lockedTeamSet() {
+		if (Date.now() - teamLockCache.at < 10000) return teamLockCache.set;
+		const earliest = new Map();
+		for (const game of state.data.games) {
+			if (game.played) continue;
+			const dt = madridDate(game.date || game.calendarDate, game.time);
+			if (!dt) continue;
+			for (const team of [game.local, game.visitante]) {
+				if (!team || !team.id) continue;
+				const ts = dt.getTime();
+				const prev = earliest.get(team.id);
+				if (prev == null || ts < prev) earliest.set(team.id, ts);
+			}
+		}
+		const locked = new Set();
+		for (const [id, ts] of earliest) {
+			if (ts <= Date.now()) locked.add(id);
+		}
+		teamLockCache = { at: Date.now(), set: locked };
+		return locked;
+	}
+
+	function isPlayerLocked(id) {
+		const player = playerById(id);
+		return Boolean(player && lockedTeamSet().has(player.teamId));
+	}
+
 	function marketInfo() {
 		const meta = state.data.meta;
-		const round = meta.nextRound;
-		const games = state.data.games.filter((g) => g.round === round);
+		const now = Date.now();
+		const scheduled = state.data.games
+			.filter((g) => !g.played)
+			.map((g) => ({ game: g, at: madridDate(g.date || g.calendarDate, g.time) }))
+			.filter((x) => x.at)
+			.sort((a, b) => a.at - b.at);
+		const first = scheduled[0] || null;
+		const next = scheduled.find((x) => x.at.getTime() > now) || first;
 		let lockAt = meta.marketClosesAt ? new Date(meta.marketClosesAt) : null;
-		if (!lockAt || Number.isNaN(lockAt.getTime())) {
-			const dates = games
-				.map((g) => madridDate(g.date || g.calendarDate, g.time))
-				.filter(Boolean)
-				.sort((a, b) => a - b);
-			lockAt = dates[0] || null;
-		}
-		const first = games[0] || {};
-		const closesLabel = lockAt
+		if (!lockAt || Number.isNaN(lockAt.getTime())) lockAt = first ? first.at : null;
+		const nextAt = next ? next.at : lockAt;
+		const closesLabel = nextAt
 			? new Intl.DateTimeFormat("es-ES", {
 				timeZone: MADRID_TZ, weekday: "short", day: "numeric", month: "short",
 				hour: "2-digit", minute: "2-digit",
-			}).format(lockAt)
+			}).format(nextAt)
 			: "";
 		return {
-			round,
-			date: first.date || first.calendarDate || "",
+			round: meta.nextRound,
+			targetRound: next ? next.game.round : meta.nextRound,
+			targetDate: next ? next.game.date || next.game.calendarDate || "" : "",
 			lockAt,
+			nextAt,
 			closesLabel,
-			locked: Boolean(lockAt && Date.now() >= lockAt.getTime()),
+			locked: Boolean(lockAt && now >= lockAt.getTime()),
 		};
 	}
 
 	function countdownText(target) {
 		const ms = target.getTime() - Date.now();
-		if (ms <= 0) return "Mercado cerrado";
+		if (ms <= 0) return "En juego";
 		const total = Math.floor(ms / 1000);
 		const days = Math.floor(total / 86400);
 		const h = Math.floor((total % 86400) / 3600);
@@ -190,7 +227,8 @@
 		const el = $("#countdownText");
 		if (!el) return;
 		const info = marketInfo();
-		if (!info.lockAt) return;
+		const target = info.nextAt || info.lockAt;
+		if (!target) return;
 		countdownTimer = setInterval(() => {
 			const node = $("#countdownText");
 			if (!node) {
@@ -198,23 +236,24 @@
 				countdownTimer = null;
 				return;
 			}
-			node.textContent = countdownText(info.lockAt);
+			node.textContent = countdownText(target);
 		}, 1000);
 	}
 
 	function countdownCard() {
 		const info = marketInfo();
-		if (!info.lockAt) return "";
+		const target = info.nextAt || info.lockAt;
+		if (!target) return "";
 		return (
 			'<section class="countdown' + (info.locked ? " locked" : "") + '">' +
 				'<div class="countdown-main">' +
-					'<span class="countdown-kicker">Próxima jornada · J' + info.round +
-						(info.date ? " · " + esc(info.date) : "") + "</span>" +
-					'<strong id="countdownText">' + countdownText(info.lockAt) + "</strong>" +
+					'<span class="countdown-kicker">Próximo partido · J' + info.targetRound +
+						(info.targetDate ? " · " + esc(info.targetDate) : "") + "</span>" +
+					'<strong id="countdownText">' + countdownText(target) + "</strong>" +
 				"</div>" +
 				'<p class="countdown-note">' + (info.locked
-					? "La jornada ya está en juego: el mercado está cerrado hasta que terminen todos los partidos."
-					: "Cierre de fichajes: " + esc(info.closesLabel) + ". Después, mercado cerrado hasta que acabe la jornada.") +
+					? "Solo están bloqueados los equipos que ya han empezado. Siguiente partido: " + esc(info.closesLabel) + "."
+					: "Siguiente partido: " + esc(info.closesLabel) + ". Desde ahí se bloquean los equipos que vayan jugando.") +
 				"</p>" +
 				'<button class="btn btn-sm btn-primary" data-goto="jugadores">Ir al mercado</button>' +
 			"</section>"
@@ -222,11 +261,11 @@
 	}
 
 	function marketNotice() {
-		const info = marketInfo();
-		if (!info.locked) return "";
+		const locked = lockedTeamSet();
+		if (!locked.size) return "";
 		return (
-			'<div class="alert"><b>Mercado cerrado.</b> La jornada ya está en juego; ' +
-			"no se pueden hacer fichajes hasta que terminen todos los partidos." +
+			'<div class="alert"><b>Mercado en juego.</b> Los jugadores de equipos que ya han empezado ' +
+			"su partido no se pueden fichar; el resto sigue disponible." +
 			' <button class="btn btn-sm btn-ghost" data-goto="jornada">Ver jornada</button></div>'
 		);
 	}
@@ -538,24 +577,26 @@
 		try {
 			if (mode === "signup") {
 				const seed = guestSeed();
-				const locked = marketInfo().locked;
+				const allowedPlayers = seed.players.filter((id) => !isPlayerLocked(id));
+				const dropped = seed.players.length - allowedPlayers.length;
+				const captain = allowedPlayers.includes(seed.captain) ? seed.captain : allowedPlayers[0] || null;
 				const groupId = seed.groupId || String(data.get("groupId") || "");
 				if (!groupId) throw new Error("Elige el grupo de tu primer equipo");
 				const payload = await api("/auth/signup", {
 					method: "POST",
 					body: JSON.stringify({
 						email, password, nickname, groupId,
-						players: locked ? [] : seed.players,
-						captain: locked ? null : seed.captain,
+						players: allowedPlayers,
+						captain,
 					}),
 				});
 				applySession(payload);
 				closeModal();
-				if (seed.players.length && !locked) clearGuestSquad();
+				if (allowedPlayers.length) clearGuestSquad();
 				updateSquadBadge();
-				toast(locked
-					? "Cuenta creada. Mercado cerrado: ficha cuando termine la jornada"
-					: seed.players.length ? "Cuenta creada. Tu quinteto se ha guardado" : "Cuenta creada. ¡A fichar!");
+				toast(dropped
+					? "Cuenta creada. " + dropped + (dropped === 1 ? " jugador ya estaba jugando" : " jugadores ya estaban jugando") + " y no se guardó"
+					: allowedPlayers.length ? "Cuenta creada. Tu quinteto se ha guardado" : "Cuenta creada. ¡A fichar!");
 				go("quinteto");
 			} else {
 				const payload = await api("/auth/login", {
@@ -584,8 +625,8 @@
 	function addPlayer(id) {
 		const p = playerById(id);
 		if (!p) return;
-		if (marketInfo().locked) {
-			toast("Mercado cerrado: la jornada ya está en juego");
+		if (isPlayerLocked(id)) {
+			toast("Ese equipo ya está jugando: no puedes ficharlo");
 			return;
 		}
 		if (state.user && !squad.id) {
@@ -633,6 +674,7 @@
 	function gameRow(game, played) {
 		const home = game.local;
 		const away = game.visitante;
+		const postponed = !game.played && game.round < state.data.meta.nextRound;
 		const score = game.played
 			? '<div class="fixture-score">' + game.homeScore + " · " + game.awayScore + "</div>"
 			: '<div class="fixture-score">vs<small>' + esc((game.time || "").slice(0, 5) || "por jugar") + "</small></div>";
@@ -645,7 +687,9 @@
 				'<div class="fixture-team">' + logo(home) + "<span>" + esc(home.name) + "</span></div>" +
 				score +
 				'<div class="fixture-team away">' + logo(away) + "<span>" + esc(away.name) + "</span></div>" +
-				'<div class="fixture-meta"><span>' + esc(game.date || "") + "</span>" +
+				'<div class="fixture-meta">' +
+					(postponed ? '<span class="tag tag-apt">Aplazado · J' + game.round + "</span>" : "") +
+					'<span>' + esc(game.date || "") + "</span>" +
 					(meta ? "<span>" + meta + "</span>" : "") + "</div>" +
 			"</div>"
 		);
@@ -708,9 +752,27 @@
 			);
 		}).join("");
 
+		const postponed = state.data.games
+			.filter((g) => !g.played && g.round < meta.nextRound)
+			.slice()
+			.sort((a, b) => String(a.date || "").localeCompare(String(b.date || ""), "es"));
+		const postponedHtml = postponed.length
+			? '<div class="section-head"><h2>Aplazados pendientes</h2><span class="sub">Partidos de jornadas anteriores aún sin jugar</span></div>' +
+				'<div class="grid-2">' +
+				state.data.groups.map((g) => {
+					const list = postponed.filter((x) => x.groupId === g.id);
+					if (!list.length) return "";
+					return '<section class="card"><div class="card-head"><h3>' + esc(groupName(g)) +
+						'</h3><span class="tag tag-apt">Aplazado</span></div>' +
+						'<div class="card-body">' + list.map((x) => gameRow(x, false)).join("") + "</div></section>";
+				}).join("") +
+				"</div>"
+			: "";
+
 		return (
 			renderHero() +
 			countdownCard() +
+			postponedHtml +
 			'<div class="section-head"><h2>Próxima jornada</h2>' +
 				'<span class="sub">Jornada ' + meta.nextRound + " · " + esc((gamesForRound(meta.nextRound)[0] || {}).date || "") + "</span></div>" +
 			'<div class="grid-2">' +
@@ -737,6 +799,101 @@
 				'<span class="rule">Capitán <b>×2</b></span>' +
 			"</div>"
 		);
+	}
+
+	// ------------------------------------------------------------ live
+	async function loadLive(silent) {
+		if (state.liveLoading) return;
+		state.liveLoading = true;
+		if (!silent) state.liveError = "";
+		try {
+			const data = await api("/live");
+			state.liveMatches = Array.isArray(data.matches) ? data.matches : [];
+			state.liveUpdatedAt = data.updatedAt || new Date().toISOString();
+			state.liveError = "";
+		} catch (err) {
+			state.liveError = err.message;
+		}
+		state.liveLoading = false;
+		state.liveLoaded = true;
+	}
+
+	function liveTime(value) {
+		if (!value) return "";
+		const date = new Date(value);
+		return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString("es-ES", {
+			hour: "2-digit", minute: "2-digit", second: "2-digit",
+		});
+	}
+
+	function liveGroupName(name) {
+		return String(name || "").replace(/-CAD\.MAS\.FED$/i, "").replace(/^GRUPO\s+/i, "Grupo ");
+	}
+
+	function liveMatchCard(match) {
+		const isLive = match.status === "live";
+		const isFinal = match.status === "final";
+		const status = isLive ? (match.badge || "En directo")
+			: isFinal ? "Final"
+				: match.status === "postponed" ? "Aplazado" : "Próximo";
+		const score = (team) => (isLive || isFinal) && team.score != null ? String(team.score) : "–";
+		const team = (side) =>
+			'<div class="live-team"><div>' + logo({ name: side.name, logo: "" }, "sm") +
+			"<span>" + esc(side.name) + "</span></div><b>" + score(side) + "</b></div>";
+		return (
+			'<article class="live-match' + (isLive ? " is-live" : isFinal ? " is-final" : "") + '">' +
+				'<div class="live-match-top">' +
+					'<span class="live-group">' + esc(liveGroupName(match.group)) + "</span>" +
+					'<span class="live-badge">' + (isLive ? "<i></i>" : "") + esc(status) + "</span>" +
+				"</div>" +
+				team(match.local) + team(match.away) +
+				'<div class="live-match-foot"><span>' + esc(match.date || "") +
+					(match.time ? " · " + esc(match.time) : "") + "</span>" +
+					(match.venue ? "<span>" + esc(match.venue) + "</span>" : "") + "</div>" +
+				"</article>"
+		);
+	}
+
+	function viewLive() {
+		if (!state.liveLoaded && !state.liveLoading) {
+			loadLive().then(() => {
+				if (state.tab === "live") render();
+			});
+		}
+		const matches = state.liveMatches || [];
+		const liveCount = matches.filter((m) => m.status === "live").length;
+		const updated = liveTime(state.liveUpdatedAt);
+		const body = state.liveError
+			? '<div class="alert">' + esc(state.liveError) +
+				' <button class="btn btn-sm btn-ghost" data-live-refresh>Reintentar</button></div>'
+			: !state.liveLoaded
+				? '<div class="empty"><div class="big">📡</div><p>Cargando el marcador…</p></div>'
+				: matches.length
+					? '<div class="live-grid">' + matches.map(liveMatchCard).join("") + "</div>"
+					: '<div class="empty"><div class="big">🏀</div><p>No hay partidos en directo ahora mismo.</p>' +
+						'<p class="dim">Este marcador se actualiza cada 30 segundos.</p></div>';
+		return (
+			'<div class="section-head"><h2>LIVE</h2><span class="sub">' +
+				(liveCount ? liveCount + (liveCount === 1 ? " partido en directo" : " partidos en directo") : "Marcador de la federación") +
+				(updated ? " · " + updated : "") + "</span></div>" +
+			'<div class="live-toolbar"><span class="live-pulse"></span> Actualización automática cada 30 s' +
+				'<button class="btn btn-sm btn-ghost" data-live-refresh' + (state.liveLoading ? " disabled" : "") + ">" +
+				(state.liveLoading ? "Actualizando…" : "Actualizar ahora") + "</button></div>" +
+			body
+		);
+	}
+
+	let liveTimer = null;
+
+	function startLiveTimer() {
+		clearInterval(liveTimer);
+		liveTimer = null;
+		if (state.tab !== "live") return;
+		liveTimer = setInterval(async () => {
+			if (state.tab !== "live" || state.liveLoading) return;
+			await loadLive(true);
+			if (state.tab === "live") render();
+		}, 30000);
 	}
 
 	function viewClasificacion() {
@@ -822,8 +979,8 @@
 
 	function viewJugadores() {
 		const list = filteredPlayers();
-		const market = marketInfo();
-		const canFichar = (!state.user || !!squad.id) && !market.locked;
+		const locked = lockedTeamSet();
+		const canFichar = !state.user || !!squad.id;
 		const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
 		if (state.page >= pages) state.page = 0;
 		const slice = list.slice(state.page * PAGE_SIZE, state.page * PAGE_SIZE + PAGE_SIZE);
@@ -845,7 +1002,8 @@
 		const rows = slice.map((p) => {
 			const team = { name: p.team, logo: (teamById(p.teamId) || {}).logo };
 			const inSquad = squad.players.includes(p.id);
-			const addLabel = inSquad ? "En tu equipo" : market.locked ? "Mercado cerrado" : canFichar ? "Fichar" : "Sin equipo";
+			const teamLocked = locked.has(p.teamId);
+			const addLabel = inSquad ? "En tu equipo" : teamLocked ? "Ya está jugando" : canFichar ? "Fichar" : "Sin equipo";
 			return (
 				"<tr>" +
 					'<td class="left"><div class="player-cell" data-player="' + esc(p.id) + '">' +
@@ -858,8 +1016,8 @@
 					'<td class="num-strong">' + fmt(p.avgPts) + "</td>" +
 					'<td class="pts-strong">' + fmt(p.avgFp) + "</td>" +
 					'<td class="price">' + p.price + "</td>" +
-					'<td><button class="btn btn-sm ' + (inSquad || !canFichar ? "btn-ghost" : "btn-primary") + '" data-add="' + esc(p.id) + '"' +
-						(inSquad || !canFichar ? " disabled" : "") + ">" + addLabel + "</button></td>" +
+					'<td><button class="btn btn-sm ' + (inSquad || !canFichar || teamLocked ? "btn-ghost" : "btn-primary") + '" data-add="' + esc(p.id) + '"' +
+						(inSquad || !canFichar || teamLocked ? " disabled" : "") + ">" + addLabel + "</button></td>" +
 				"</tr>"
 			);
 		}).join("");
@@ -944,7 +1102,6 @@
 			);
 		}
 		const used = usedCredits();
-		const market = marketInfo();
 		const remaining = meta.budget - used;
 		const pct = Math.min(100, (used / meta.budget) * 100);
 		const complete = squad.players.length === meta.squadSize;
@@ -991,7 +1148,9 @@
 			'<div class="section-head"><h2>Mi quinteto</h2><span class="sub">Jornada ' + meta.nextRound + " · " + esc((gamesForRound(meta.nextRound)[0] || {}).date || "") + "</span></div>" +
 			teamBar() +
 			marketNotice() +
-			'<div class="badge-line">' + (market.locked ? "Mercado cerrado" : "Mercado abierto") + "</div>" +
+			'<div class="badge-line">' + (lockedTeamSet().size
+				? lockedTeamSet().size + " equipos ya en juego · el resto sigue en el mercado"
+				: "Mercado abierto") + "</div>" +
 			'<div class="budget-bar">' +
 				'<div class="budget-num">' + remaining + "<small>Créditos libres</small></div>" +
 				'<div class="budget-track' + (remaining < 0 ? " over" : "") + '"><i style="width:' + pct + '%"></i></div>' +
@@ -1436,8 +1595,8 @@
 			'<div class="toolbar" style="margin-top:18px">' +
 				(inSquad
 					? '<button class="btn btn-danger" data-remove="' + esc(id) + '">Quitar del quinteto</button>'
-					: marketInfo().locked
-						? '<button class="btn btn-ghost" disabled title="El mercado está cerrado">Mercado cerrado</button>'
+					: isPlayerLocked(id)
+						? '<button class="btn btn-ghost" disabled title="Su equipo ya está jugando">Equipo en juego</button>'
 						: state.user && !squad.id
 							? '<button class="btn btn-ghost" disabled title="Crea un equipo antes de fichar">Sin equipo</button>'
 							: '<button class="btn btn-primary" data-add="' + esc(id) + '">Fichar por ' + p.price + " créditos</button>") +
@@ -1464,8 +1623,10 @@
 			state.tab === "jugadores" ? viewJugadores() :
 			state.tab === "quinteto" ? viewQuinteto() :
 			state.tab === "liga" ? viewLiga() :
+			state.tab === "live" ? viewLive() :
 			viewJornada();
 		startCountdown();
+		startLiveTimer();
 	}
 
 	function go(tab) {
@@ -1481,6 +1642,13 @@
 		document.addEventListener("click", (e) => {
 			const tab = e.target.closest(".tab");
 			if (tab) return go(tab.dataset.tab);
+
+			if (e.target.closest("[data-live-refresh]")) {
+				loadLive(false).then(() => {
+					if (state.tab === "live") render();
+				});
+				return;
+			}
 
 			const goto = e.target.closest("[data-goto]");
 			if (goto) return go(goto.dataset.goto);
@@ -1673,7 +1841,7 @@
 
 		window.addEventListener("hashchange", () => {
 			const tab = location.hash.replace("#", "");
-			if (["jornada", "clasificacion", "jugadores", "quinteto", "liga"].includes(tab)) {
+			if (["jornada", "live", "clasificacion", "jugadores", "quinteto", "liga"].includes(tab)) {
 				state.tab = tab;
 				render();
 			}
@@ -1683,7 +1851,7 @@
 	// ------------------------------------------------------------ boot
 	function init() {
 		const hash = location.hash.replace("#", "");
-		if (["jornada", "clasificacion", "jugadores", "quinteto", "liga"].includes(hash)) {
+		if (["jornada", "live", "clasificacion", "jugadores", "quinteto", "liga"].includes(hash)) {
 			state.tab = hash;
 		}
 

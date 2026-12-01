@@ -18,7 +18,8 @@ import {
 	ALL_GROUPS_ID, groupById, groupLabel, defaultTeamName, validateSquad, validateTeamName,
 } from "./_lib/squads.js";
 import { teamScore } from "./_lib/score.js";
-import { marketLock, marketClosedError } from "./_lib/market.js";
+import { lockedPlayerIds, marketClosedError } from "./_lib/market.js";
+import { fetchLive } from "./_lib/live.js";
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -190,10 +191,13 @@ async function createTeam(userId, groupId, name, squad) {
 	if (!group) throw Object.assign(new Error("Elige un grupo válido"), { status: 400 });
 
 	const incoming = (squad && squad.players) || [];
-	if (incoming.length && marketLock().locked) throw marketClosedError();
-
 	const check = validateSquad(groupId, incoming, (squad && squad.captain) || null);
 	if (check.error) throw Object.assign(new Error(check.error), { status: 400 });
+	const blocked = lockedPlayerIds(check.players);
+	if (blocked.length) {
+		const player = league().playerById.get(blocked[0]);
+		throw marketClosedError(player && player.name);
+	}
 
 	const id = randomUUID();
 	const rows = await query(
@@ -215,9 +219,13 @@ async function updateTeam(user, teamId, body) {
 		"captain" in body ? body.captain : team.captain,
 	);
 	if (check.error) throw Object.assign(new Error(check.error), { status: 400 });
-	// Con el mercado cerrado se puede quitar jugadores, pero no fichar nuevos.
+	// Quitar jugadores siempre se puede; solo se bloquean las altas de equipos en juego.
 	const added = check.players.filter((id) => !(team.players || []).includes(id));
-	if (added.length && marketLock().locked) throw marketClosedError();
+	const blocked = lockedPlayerIds(added);
+	if (blocked.length) {
+		const player = league().playerById.get(blocked[0]);
+		throw marketClosedError(player && player.name);
+	}
 
 	const updated = await query(
 		`update teams
@@ -239,6 +247,11 @@ async function handle(req, res) {
 	const url = new URL(req.url || "/", "http://localhost");
 	const path = url.pathname.replace(/^\/api\/?/, "").replace(/\/+$/, "");
 	const parts = path ? path.split("/") : [];
+
+	if (parts[0] === "live") {
+		method(req, ["GET"]);
+		return json(res, 200, await fetchLive());
+	}
 
 	if (parts[0] === "auth") {
 		const action = parts[1];

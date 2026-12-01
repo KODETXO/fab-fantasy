@@ -120,6 +120,7 @@ export function league() {
 		meta: raw.meta,
 		groups: raw.groups,
 		teams: raw.teams,
+		games: raw.games,
 		players: raw.players,
 		playerById: new Map(raw.players.map((p) => [p.id, p])),
 	};

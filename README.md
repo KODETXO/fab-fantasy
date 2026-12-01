@@ -4,8 +4,8 @@ Sitio fantasy para la liga **CADETE MASCULINA FEDERADA** de la Federación Alave
 Baloncesto, con datos reales de [basketaraba.com](https://www.basketaraba.com/actadigital/jornada).
 
 Incluye resultados, clasificación, mercado de jugadores, quintetos fantasy con
-presupuesto y capitán, y clasificaciones entre los equipos reales, además de ligas
-privadas con código de invitación para jugar con tus amigos. Con cuenta, tus quintetos
+presupuesto y capitán, marcador en directo, y clasificaciones entre los equipos reales,
+además de ligas privadas con código de invitación para jugar con tus amigos. Con cuenta, tus quintetos
 se guardan en el servidor; sin cuenta puedes jugar igualmente (se guardan en el navegador).
 Al crear la cuenta, el quinteto de invitado se guarda automáticamente como primer equipo
 (con el grupo de sus jugadores, o «Ambos grupos» si mezcla los dos).
@@ -33,6 +33,10 @@ botones de fichar quedan desactivados. Sin cuenta se puede seguir probando el me
 pero el sitio avisa de que ese equipo **no se guardará en ninguna cuenta** (solo en el
 navegador) y no competirá en la liga.
 
+El mercado se cierra **por equipo**, no de golpe: al empezar el partido de un club solo
+se bloquean sus jugadores; los demás siguen disponibles hasta que empiece su propio
+partido. Se puede quitar a cualquiera del quinteto en todo momento.
+
 Desde «Mi quinteto» se pueden crear más equipos, también en el otro grupo, y cambiar
 entre ellos con las pestañas de equipo. El botón **Borrar equipo** elimina el equipo
 abierto (no se puede deshacer).
@@ -57,6 +61,7 @@ POST   /api/teams         { groupId, teamName? }
 PUT    /api/teams/:id     { players, captain, name? }
 DELETE /api/teams/:id
 PATCH  /api/me            { nickname }
+GET    /api/live          → { updatedAt, matches } (marcador en directo)
 GET    /api/liga          → { standings, nextRound } (público, solo apodos)
 GET    /api/leagues
 POST   /api/leagues       { name }
@@ -89,8 +94,9 @@ El scraper lee los grupos de la categoría, el calendario y la clasificación, d
 las actas de los partidos jugados, calcula los puntos fantasy y escribe
 `data/league.json` (y los escudos en `assets/logos/`). Del apartado «jornada» toma
 además la fecha, la hora y la pista reales de los próximos partidos (incluidos los
-aplazamientos), que son los que fijan el cierre del mercado. Guarda una caché en
-`.cache/` para no repetir peticiones.
+aplazamientos), que son los que fijan el cierre del mercado. La pestaña **LIVE**
+consulta el marcador de la federación cada 30 segundos a través de `/api/live`. Guarda
+una caché en `.cache/` para no repetir peticiones.
 
 En producción esto se hace solo: el workflow `.github/workflows/update-data.yml`
 comprueba los datos **cada hora los fines de semana** (y una vez al día el resto de la
