@@ -16,8 +16,10 @@
 		group: null,
 		search: "",
 		teamFilter: "",
-		sortKey: "fp",
+		sortKey: "avgFp",
 		sortDir: -1,
+		priceFilter: "",
+		fpFilter: "",
 		page: 0,
 		user: null,
 		teams: [],
@@ -65,6 +67,54 @@
 			minimumFractionDigits: d,
 			maximumFractionDigits: d,
 		});
+	}
+
+	// Una sola forma de fecha en todo el sitio: «sáb 5 dic» (y «sáb 5 dic 2026»
+	// cuando hace falta el año, como en el pie).
+	const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+	const DAYS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+
+	function dateParts(value) {
+		const m = String(value || "").match(/(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/);
+		if (!m) return null;
+		const rawYear = m[3] ? Number(m[3]) : new Date().getFullYear();
+		return { d: +m[1], m: +m[2], y: rawYear < 100 ? 2000 + rawYear : rawYear };
+	}
+
+	function fmtDay(value) {
+		const p = dateParts(value);
+		if (!p) return String(value || "");
+		return DAYS[new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay()] + " " + p.d + " " + MONTHS[p.m - 1];
+	}
+
+	function fmtDayYear(value) {
+		const p = dateParts(value);
+		return p ? fmtDay(value) + " " + p.y : String(value || "");
+	}
+
+	function fmtIso(iso) {
+		if (!iso) return "—";
+		const date = new Date(iso);
+		if (Number.isNaN(date.getTime())) return "—";
+		const parts = new Intl.DateTimeFormat("es-ES", {
+			timeZone: MADRID_TZ, day: "numeric", month: "short", year: "numeric",
+		}).formatToParts(date);
+		const get = (type) => (parts.find((p) => p.type === type) || {}).value || "";
+		return get("day") + " " + get("month").replace(".", "") + " " + get("year");
+	}
+
+	function posBadge(n) {
+		return '<span class="pos' + (n === 1 ? " top" : "") + '">' + n + "</span>";
+	}
+
+	function fmtMoment(date) {
+		if (!date) return "";
+		const parts = new Intl.DateTimeFormat("es-ES", {
+			timeZone: MADRID_TZ, weekday: "short", day: "numeric", month: "short",
+			hour: "2-digit", minute: "2-digit",
+		}).formatToParts(date);
+		const get = (type) => (parts.find((p) => p.type === type) || {}).value || "";
+		return get("weekday") + " " + get("day") + " " + get("month").replace(".", "") + ", " + get("hour") + ":" + get("minute");
 	}
 
 	function teamById(id) {
@@ -190,16 +240,12 @@
 		let lockAt = meta.marketClosesAt ? new Date(meta.marketClosesAt) : null;
 		if (!lockAt || Number.isNaN(lockAt.getTime())) lockAt = first ? first.at : null;
 		const nextAt = next ? next.at : lockAt;
-		const closesLabel = nextAt
-			? new Intl.DateTimeFormat("es-ES", {
-				timeZone: MADRID_TZ, weekday: "short", day: "numeric", month: "short",
-				hour: "2-digit", minute: "2-digit",
-			}).format(nextAt)
-			: "";
+		const closesLabel = fmtMoment(nextAt);
 		return {
 			round: meta.nextRound,
 			targetRound: next ? next.game.round : meta.nextRound,
 			targetDate: next ? next.game.date || next.game.calendarDate || "" : "",
+			targetTime: next ? next.game.time || "" : "",
 			lockAt,
 			nextAt,
 			closesLabel,
@@ -244,18 +290,20 @@
 		const info = marketInfo();
 		const target = info.nextAt || info.lockAt;
 		if (!target) return "";
+		const complete = squad.players.length === state.data.meta.squadSize;
 		return (
 			'<section class="countdown' + (info.locked ? " locked" : "") + '">' +
 				'<div class="countdown-main">' +
-					'<span class="countdown-kicker">Próximo partido · J' + info.targetRound +
-						(info.targetDate ? " · " + esc(info.targetDate) : "") + "</span>" +
+					'<span class="countdown-kicker">Cierre del mercado · J' + info.round + "</span>" +
 					'<strong id="countdownText">' + countdownText(target) + "</strong>" +
 				"</div>" +
 				'<p class="countdown-note">' + (info.locked
-					? "Solo están bloqueados los equipos que ya han empezado. Siguiente partido: " + esc(info.closesLabel) + "."
-					: "Siguiente partido: " + esc(info.closesLabel) + ". Desde ahí se bloquean los equipos que vayan jugando.") +
+					? "Mercado cerrado para los equipos que ya han empezado. Aún puedes fichar jugadores de equipos que no han jugado."
+					: "Mercado abierto hasta el <b>" + esc(fmtMoment(info.lockAt || target)) + "</b>.") +
 				"</p>" +
-				'<button class="btn btn-sm btn-primary" data-goto="jugadores">Ir al mercado</button>' +
+				'<button class="btn ' + (complete ? "btn-quiet" : "btn-primary") + '" data-goto="' +
+					(complete ? "quinteto" : "jugadores") + '">' +
+					(complete ? "Revisar quinteto" : "Ir al mercado") + "</button>" +
 			"</section>"
 		);
 	}
@@ -467,9 +515,17 @@
 		const el = $("#account");
 		if (!el) return;
 		if (state.user) {
+			const nickname = state.user.nickname || "Sin apodo";
+			const initials = nickname.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
 			el.innerHTML =
-				'<button class="who" id="nickBtn" title="Cambiar apodo">' + esc(state.user.nickname || "Sin apodo") + "</button>" +
-				'<button class="btn btn-sm btn-ghost" id="logoutBtn">Salir</button>';
+				'<details class="user-menu" id="userMenu"><summary aria-label="Tu cuenta">' +
+					'<span class="avatar">' + esc(initials) + "</span>" +
+					'<span class="avatar-name">' + esc(nickname) + "</span>" +
+				"</summary>" +
+				'<div class="menu">' +
+					'<button type="button" id="nickBtn">Cambiar apodo</button>' +
+					'<button type="button" id="logoutBtn" class="quit">Cerrar sesión</button>' +
+				"</div></details>";
 		} else {
 			el.innerHTML =
 				'<button class="btn btn-sm" data-auth="login">Entrar</button>' +
@@ -643,7 +699,9 @@
 		squad.players.push(id);
 		if (!squad.captain) squad.captain = id;
 		saveSquad();
-		toast(p.name + " fichado" + (state.user ? "" : " · sin cuenta no se guardará"));
+		toast(squad.players.length === meta.squadSize
+			? "Quinteto completo · elige tu capitán"
+			: p.name + " fichado" + (state.user ? "" : " · sin cuenta no se guardará"));
 		updateSquadBadge();
 		render();
 	}
@@ -671,27 +729,34 @@
 		return group.name.replace(/-CAD\.MAS\.FED$/i, "").replace(/^GRUPO\s+/i, "Grupo ");
 	}
 
-	function gameRow(game, played) {
+	function gameRow(game, played, defaultDate) {
 		const home = game.local;
 		const away = game.visitante;
-		const postponed = !game.played && game.round < state.data.meta.nextRound;
+		const postponed = (!game.played && game.round < state.data.meta.nextRound) || game.postponed;
+		const homeScore = game.homeScore;
+		const awayScore = game.awayScore;
+		const decided = game.played && homeScore != null && awayScore != null && homeScore !== awayScore;
+		const homeCls = "fixture-team" + (decided ? (homeScore > awayScore ? " winner" : " loser") : "");
+		const awayCls = "fixture-team away" + (decided ? (awayScore > homeScore ? " winner" : " loser") : "");
 		const score = game.played
-			? '<div class="fixture-score">' + game.homeScore + " · " + game.awayScore + "</div>"
-			: '<div class="fixture-score">vs<small>' + esc((game.time || "").slice(0, 5) || "por jugar") + "</small></div>";
+			? '<div class="fixture-score">' + homeScore + " · " + awayScore + "</div>"
+			: '<div class="fixture-score kickoff"' + (game.time ? "" : ' title="Hora sin confirmar"') + "><b>" +
+				esc((game.time || "").slice(0, 5) || "s/h") + "</b><small>vs</small></div>";
 		const meta = [
 			game.venue ? esc(game.venue) : "",
 			game.time && game.played ? esc(game.time) + " h" : "",
 		].filter(Boolean).join(" · ");
+		const showDate = Boolean(game.date) && game.date !== defaultDate;
 		return (
 			'<div class="fixture">' +
-				'<div class="fixture-team">' + logo(home) + "<span>" + esc(home.name) + "</span></div>" +
+				'<div class="' + homeCls + '">' + logo(home) + "<span>" + esc(home.name) + "</span></div>" +
 				score +
-				'<div class="fixture-team away">' + logo(away) + "<span>" + esc(away.name) + "</span></div>" +
+				'<div class="' + awayCls + '">' + logo(away) + "<span>" + esc(away.name) + "</span></div>" +
 				'<div class="fixture-meta">' +
-					(postponed || game.postponed ? '<span class="tag tag-apt">Aplazado · J' + game.round + "</span>" : "") +
-					'<span>' + esc(game.date || "") + "</span>" +
+					(postponed ? '<span class="tag tag-apt">Aplazado · J' + game.round + "</span>" : "") +
+					(showDate ? "<span>" + esc(fmtDay(game.date)) + "</span>" : "") +
 					(meta ? "<span>" + meta + "</span>" : "") + "</div>" +
-			"</div>"
+				"</div>"
 		);
 	}
 
@@ -699,10 +764,10 @@
 		return state.data.games.filter((g) => g.round === round && (!groupId || g.groupId === groupId));
 	}
 
-	function groupCard(group, round, played) {
+	function groupCard(group, round, played, defaultDate) {
 		const games = gamesForRound(round, group.id);
 		const body = games.length
-			? games.map((g) => gameRow(g, played)).join("")
+			? games.map((g) => gameRow(g, played, defaultDate)).join("")
 			: '<div class="empty"><div class="big">🏀</div><p>Sin partidos en esta jornada.</p></div>';
 		return (
 			'<section class="card">' +
@@ -714,21 +779,30 @@
 	}
 
 	// ------------------------------------------------------------ views
+	function myStanding() {
+		const rows = state.standings || [];
+		const index = rows.findIndex((r) => r.isMine);
+		return index >= 0 ? { row: rows[index], position: index + 1 } : null;
+	}
+
 	function renderHero() {
 		const meta = state.data.meta;
-		const teams = state.data.teams.length;
-		const players = state.data.players.length;
+		const mine = myStanding();
+		const hasSquad = squad.players.length > 0;
+		const points = hasSquad ? squadPoints(squad.players, squad.captain, false) : null;
+		const info = marketInfo();
 		return (
 			'<section class="hero">' +
 				'<span class="hero-kicker">Liga fantasy · Álava · Temporada ' + esc(meta.season) + "</span>" +
 				"<h1>Cadete Masculina Federada</h1>" +
-				'<p class="lead">Ficha con créditos limitados, arma tu quinteto y suma los puntos reales de cada jornada. ' +
-					"Estadísticas oficiales de la Federación Alavesa de Baloncesto.</p>" +
 				'<div class="hero-stats">' +
-					'<div class="hero-stat"><b>' + teams + "</b><span>Equipos</span></div>" +
-					'<div class="hero-stat"><b>' + players + "</b><span>Jugadores</span></div>" +
-					'<div class="hero-stat"><b>' + meta.nextRound + "</b><span>Próxima jornada</span></div>" +
-					'<div class="hero-stat"><b>' + fmt(meta.budget, 0) + "</b><span>Créditos</span></div>" +
+					'<div class="hero-stat"><b>' + (mine ? mine.position + "º" : "—") +
+						"</b><span>Tu posición</span></div>" +
+					'<div class="hero-stat' + (points != null ? " accent" : "") + '"><b>' + (points != null ? fmt(points) : "—") +
+						"</b><span>Tus puntos</span></div>" +
+					'<div class="hero-stat"><b style="font-size:17px">' + esc(info.lockAt ? fmtMoment(info.lockAt) : "—") +
+						"</b><span>Cierre de mercado</span></div>" +
+					'<div class="hero-stat"><b>J' + meta.nextRound + "</b><span>Próxima jornada</span></div>" +
 				"</div>" +
 			"</section>"
 		);
@@ -736,13 +810,18 @@
 
 	function viewJornada() {
 		const meta = state.data.meta;
+		if (state.user && !state.ligaLoaded && !state.ligaLoading) {
+			loadLiga().then(() => {
+				if (state.tab === "jornada") render();
+			});
+		}
 		const lastPlayed = Math.max.apply(null, state.data.games.filter((g) => g.played).map((g) => g.round));
 		const top = state.data.players.slice().sort((a, b) => b.fp - a.fp).slice(0, 5);
 		const topRows = top.map((p, i) => {
 			const team = { name: p.team, logo: (teamById(p.teamId) || {}).logo };
 			return (
 				"<tr>" +
-					'<td><span class="pos' + (i === 0 ? " top" : "") + '">' + (i + 1) + "</span></td>" +
+					"<td>" + posBadge(i + 1) + "</td>" +
 					'<td class="left"><div class="player-cell" data-player="' + esc(p.id) + '">' + logo(team, "sm") +
 						'<div><span class="name">' + esc(p.name) + '</span><span class="sub">' + esc(p.team) + "</span></div></div></td>" +
 					'<td class="num-strong">' + p.pts + "</td>" +
@@ -774,14 +853,14 @@
 			.slice()
 			.sort((a, b) => a.round - b.round);
 		const resolvedHtml = resolved.length
-			? '<div class="section-head"><h2>Aplazados resueltos</h2><span class="sub">Partidos de jornadas anteriores ya jugados</span></div>' +
+			? '<div class="section-head"><h2>Partidos aplazados ya jugados</h2><span class="sub">Se jugaron después de su jornada original</span></div>' +
 				'<div class="grid-2">' +
 				state.data.groups.map((g) => {
 					const list = resolved.filter((x) => x.groupId === g.id);
 					if (!list.length) return "";
 					return '<section class="card"><div class="card-head"><h3>' + esc(groupName(g)) +
 						'</h3><span class="tag tag-apt">Aplazado</span></div>' +
-						'<div class="card-body">' + list.map((x) => gameRow(x, true)).join("") + "</div></section>";
+						'<div class="card-body">' + list.map((x) => gameRow(x, true, list[0].date)).join("") + "</div></section>";
 				}).join("") +
 				"</div>"
 			: "";
@@ -792,30 +871,32 @@
 			postponedHtml +
 			resolvedHtml +
 			'<div class="section-head"><h2>Próxima jornada</h2>' +
-				'<span class="sub">Jornada ' + meta.nextRound + " · " + esc((gamesForRound(meta.nextRound)[0] || {}).date || "") + "</span></div>" +
+				'<span class="sub">J' + meta.nextRound + " · " + esc(fmtDay((gamesForRound(meta.nextRound)[0] || {}).date || "")) + "</span></div>" +
 			'<div class="grid-2">' +
-				state.data.groups.map((g) => groupCard(g, meta.nextRound, false)).join("") +
+				state.data.groups.map((g) => groupCard(g, meta.nextRound, false, (gamesForRound(meta.nextRound)[0] || {}).date)).join("") +
 			"</div>" +
 
 			'<div class="section-head"><h2>Últimos resultados</h2>' +
-				'<span class="sub">Jornada ' + lastPlayed + "</span></div>" +
+				'<span class="sub">J' + lastPlayed + " · " + esc(fmtDay((gamesForRound(lastPlayed)[0] || {}).date || "")) + "</span></div>" +
 			'<div class="grid-2">' +
-				state.data.groups.map((g) => groupCard(g, lastPlayed, true)).join("") +
+				state.data.groups.map((g) => groupCard(g, lastPlayed, true, (gamesForRound(lastPlayed)[0] || {}).date)).join("") +
 			"</div>" +
 
 			'<div class="section-head"><h2>Top fantasy de la temporada</h2>' +
-				'<span class="sub">Puntos fantasy acumulados</span></div>' +
+				'<span class="sub">FP total acumulado</span></div>' +
 			'<div class="card"><div class="card-body tight"><div class="table-wrap"><table class="data">' +
-				"<thead><tr><th>#</th><th class='left'>Jugador</th><th>PTS</th><th>Precio</th><th>FP</th></tr></thead>" +
+				"<thead><tr><th>#</th><th class='left'>Jugador</th><th title='Puntos anotados'>PTS</th><th>Precio</th><th>FP total</th></tr></thead>" +
 				"<tbody>" + topRows + "</tbody></table></div></div></div>" +
 
-			'<div class="rules">' +
-				'<span class="rule">Punto anotado <b>+1</b></span>' +
-				'<span class="rule">Triple <b>+1</b></span>' +
-				'<span class="rule">Tiro libre <b>+0,5</b></span>' +
-				'<span class="rule">Falta personal <b>−1</b></span>' +
-				'<span class="rule">Capitán <b>×2</b></span>' +
-			"</div>"
+			'<details class="explain"><summary>¿Cómo se puntúa?</summary>' +
+				'<div class="rules">' +
+					'<span class="rule">Punto anotado <b>+1</b></span>' +
+					'<span class="rule">Triple <b>+1</b></span>' +
+					'<span class="rule">Tiro libre <b>+0,5</b></span>' +
+					'<span class="rule">Falta personal <b>−1</b></span>' +
+					'<span class="rule">Capitán <b>×2</b></span>' +
+				"</div>" +
+			"</details>"
 		);
 	}
 
@@ -848,25 +929,53 @@
 		return String(name || "").replace(/-CAD\.MAS\.FED$/i, "").replace(/^GRUPO\s+/i, "Grupo ");
 	}
 
+	function normName(value) {
+		return String(value || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+	}
+
+	// La federación manda escudo en el marcador: si no llega, se usa el del club local.
+	function liveSide(side) {
+		const known = (state.data.teams || []).find((t) => normName(t.name) === normName(side.name));
+		const remote = /^https?:\/\//.test(side.logo || "") ? side.logo : "";
+		return { name: side.name, logo: (known && known.logo) || remote };
+	}
+
 	function liveMatchCard(match) {
 		const isLive = match.status === "live";
 		const isFinal = match.status === "final";
+		const isPending = !isLive && !isFinal;
 		const status = isLive ? (match.badge || "En directo")
 			: isFinal ? "Final"
 				: match.status === "postponed" ? "Aplazado" : "Próximo";
-		const score = (team) => (isLive || isFinal) && team.score != null ? String(team.score) : "–";
-		const team = (side) =>
-			'<div class="live-team"><div>' + logo({ name: side.name, logo: "" }, "sm") +
-			"<span>" + esc(side.name) + "</span></div><b>" + score(side) + "</b></div>";
+		const time = (match.time || "").slice(0, 5);
+		const team = (side, other) => {
+			let score = "";
+			if (isLive || isFinal) {
+				const value = side.score != null ? String(side.score) : "–";
+				const winner = isFinal && side.score != null && other.score != null
+					? side.score > other.score ? " winner" : side.score < other.score ? " loser" : ""
+					: "";
+				score = '<b class="' + winner.trim() + '">' + value + "</b>";
+			}
+			return (
+				'<div class="live-team"><div>' + logo(liveSide(side), "sm") +
+				"<span>" + esc(side.name) + "</span></div>" + score + "</div>"
+			);
+		};
 		return (
 			'<article class="live-match' + (isLive ? " is-live" : isFinal ? " is-final" : "") + '">' +
 				'<div class="live-match-top">' +
 					'<span class="live-group">' + esc(liveGroupName(match.group)) + "</span>" +
 					'<span class="live-badge">' + (isLive ? "<i></i>" : "") + esc(status) + "</span>" +
 				"</div>" +
-				team(match.local) + team(match.away) +
-				'<div class="live-match-foot"><span>' + esc(match.date || "") +
-					(match.time ? " · " + esc(match.time) : "") + "</span>" +
+				(isPending
+					? '<div class="live-kickoff"><b>' + esc(match.status === "postponed" ? "Aplazado" : time || "—") +
+						'</b><span>' + esc(fmtDay(match.date || "")) + (match.status === "postponed" ? "" : " · hora de inicio") + "</span></div>"
+					: "") +
+				team(match.local, match.away) + team(match.away, match.local) +
+				'<div class="live-match-foot"><span>' +
+					esc(fmtDay(match.date || "")) + (isFinal && match.time ? " · " + esc(time) : "") +
+					"</span>" +
 					(match.venue ? "<span>" + esc(match.venue) + "</span>" : "") + "</div>" +
 				"</article>"
 		);
@@ -878,7 +987,13 @@
 				if (state.tab === "live") render();
 			});
 		}
-		const matches = state.liveMatches || [];
+		const order = { live: 0, pending: 1, postponed: 2, final: 3 };
+		const matches = (state.liveMatches || []).slice().sort((a, b) => {
+			const byStatus = (order[a.status] == null ? 9 : order[a.status]) - (order[b.status] == null ? 9 : order[b.status]);
+			if (byStatus) return byStatus;
+			const byDate = String(a.date || "").localeCompare(String(b.date || ""), "es");
+			return a.status === "final" ? -byDate : byDate;
+		});
 		const liveCount = matches.filter((m) => m.status === "live").length;
 		const updated = liveTime(state.liveUpdatedAt);
 		const body = state.liveError
@@ -894,7 +1009,8 @@
 			'<div class="section-head"><h2>LIVE</h2><span class="sub">' +
 				(liveCount ? liveCount + (liveCount === 1 ? " partido en directo" : " partidos en directo") : "Marcador de la federación") +
 				(updated ? " · " + updated : "") + "</span></div>" +
-			'<div class="live-toolbar"><span class="live-pulse"></span> Actualización automática cada 30 s' +
+			'<div class="live-toolbar"><span class="live-pulse' + (liveCount ? " on" : "") + '"></span> ' +
+				(liveCount ? "En directo" : "Sin partidos en directo") + " · se actualiza cada 30 s" +
 				'<button class="btn btn-sm btn-ghost" data-live-refresh' + (state.liveLoading ? " disabled" : "") + ">" +
 				(state.liveLoading ? "Actualizando…" : "Actualizar ahora") + "</button></div>" +
 			body
@@ -914,6 +1030,19 @@
 		}, 30000);
 	}
 
+	function teamForm(teamId, limit) {
+		return state.data.games
+			.filter((g) => g.played && (g.local.id === teamId || g.visitante.id === teamId))
+			.sort((a, b) => a.round - b.round)
+			.map((g) => {
+				const home = g.local.id === teamId;
+				const mine = home ? g.homeScore : g.awayScore;
+				const theirs = home ? g.awayScore : g.homeScore;
+				return mine > theirs ? "V" : "D";
+			})
+			.slice(-(limit || 5));
+	}
+
 	function viewClasificacion() {
 		const groups = state.data.groups;
 		if (!state.group) state.group = groups[0].id;
@@ -928,34 +1057,53 @@
 			const team = { name: row.name, logo: (teamById(row.teamId) || {}).logo };
 			const pct = row.played ? Math.round((row.won / row.played) * 100) : 0;
 			const diff = row.diff > 0 ? "+" + row.diff : String(row.diff);
+			const form = teamForm(row.teamId).map((r) =>
+				'<span class="form-chip ' + (r === "V" ? "win" : "loss") + '" title="' + (r === "V" ? "Victoria" : "Derrota") + '">' + r + "</span>"
+			).join("");
 			return (
-				"<tr>" +
-					'<td><span class="pos' + (row.pos <= 3 ? " top" : "") + '">' + row.pos + "</span></td>" +
+				'<tr' + (row.pos === 1 ? ' class="lead-row"' : "") + ">" +
+					"<td>" + posBadge(row.pos) + "</td>" +
 					'<td class="left"><div class="team-cell">' + logo(team, "sm") +
 						'<div><span class="name">' + esc(row.name) + "</span>" +
 						'<span class="sub"><span class="win-bar"><i style="width:' + pct + '%"></i></span></span></div></div></td>' +
-					"<td>" + row.played + "</td><td>" + row.won + "</td><td>" + row.lost + "</td>" +
+					'<td class="j">' + row.played + "</td><td class=\"j\">" + row.won + "</td><td class=\"j\">" + row.lost + "</td>" +
 					'<td class="dim">' + row.for + "</td><td class=\"dim\">" + row.against + "</td>" +
 					'<td class="' + (row.diff >= 0 ? "positive" : "negative") + '">' + diff + "</td>" +
 					'<td class="pts-strong">' + row.points + "</td>" +
+					'<td><span class="form-list">' + (form || '<span class="dim">—</span>') + "</span></td>" +
 				"</tr>"
 			);
 		}).join("");
 
 		return (
-			'<div class="section-head"><h2>Clasificación</h2><span class="sub">Temporada regular</span></div>' +
+			'<div class="section-head"><h2>Clasificación</h2><span class="sub">Temporada regular · ' + esc(groupName(group)) + "</span></div>" +
 			'<div class="chips" style="margin-bottom:16px">' + chips + "</div>" +
-			'<div class="card"><div class="card-body tight"><div class="table-wrap"><table class="data">' +
-				"<thead><tr><th>#</th><th class='left'>Equipo</th><th>J</th><th>G</th><th>P</th><th>PF</th><th>PC</th><th>DIF</th><th>PTS</th></tr></thead>" +
+			'<div class="card"><div class="card-body tight"><div class="table-wrap"><table class="data standings">' +
+				"<thead><tr><th>#</th><th class='left'>Equipo</th>" +
+					'<th title="Partidos jugados">J</th>' +
+					'<th title="Partidos ganados">G</th>' +
+					'<th title="Partidos perdidos">P</th>' +
+					'<th title="Puntos a favor (anotados)">PF</th>' +
+					'<th title="Puntos en contra (recibidos)">PC</th>' +
+					'<th title="Diferencia de puntos: PF − PC">DIF</th>' +
+					'<th title="Puntos de clasificación: victoria 2, derrota 1">PTS</th>' +
+					'<th title="Últimos 5 resultados">Racha</th>' +
+				"</tr></thead>" +
 				"<tbody>" + rows + "</tbody></table></div></div></div>" +
+			'<div class="legend"><span><i class="swatch"></i>Líder del grupo</span>' +
+				"<span>A igualdad de puntos se respeta el orden oficial de la federación: no se reordena por DIF.</span></div>" +
 			'<div class="source-note">Victoria = 2 puntos · Derrota = 1 punto</div>'
 		);
 	}
 
 	function filteredPlayers() {
 		const q = state.search.trim().toLowerCase();
+		const price = state.priceFilter ? state.priceFilter.split("-").map(Number) : null;
+		const minFp = Number(state.fpFilter || 0);
 		let list = marketPlayers().filter((p) => {
 			if (state.teamFilter && p.teamId !== state.teamFilter) return false;
+			if (price && (p.price < price[0] || p.price > price[1])) return false;
+			if (minFp && (p.avgFp || 0) < minFp) return false;
 			if (!q) return true;
 			return (p.name + " " + p.team).toLowerCase().includes(q);
 		});
@@ -995,6 +1143,14 @@
 		return "";
 	}
 
+	function sortHead(key, label, title, cls) {
+		const active = state.sortKey === key;
+		const arrow = active ? (state.sortDir === 1 ? "▲" : "▼") : "";
+		return '<th' + (cls ? ' class="' + cls + '"' : "") + (title ? ' title="' + esc(title) + '"' : "") + ">" +
+			'<button class="sort-btn" data-sort="' + key + '">' + label +
+			'<span class="arrow">' + arrow + "</span></button></th>";
+	}
+
 	function viewJugadores() {
 		const list = filteredPlayers();
 		const locked = lockedTeamSet();
@@ -1009,13 +1165,29 @@
 			)).join("");
 
 		const sortOpts = [
-			["fp", "Puntos fantasy"],
+			["avgFp", "FP/partido"],
+			["fp", "FP total"],
 			["avgPts", "Media de puntos"],
 			["pts", "Puntos totales"],
 			["t3", "Triples"],
 			["price", "Precio"],
 			["gp", "Partidos jugados"],
 		].map(([v, label]) => '<option value="' + v + '"' + (state.sortKey === v ? " selected" : "") + ">" + label + "</option>").join("");
+
+		const priceOpts = [
+			["", "Cualquier precio"],
+			["0-8", "Hasta 8 cr"],
+			["9-12", "9–12 cr"],
+			["13-18", "13–18 cr"],
+			["19-99", "Más de 18 cr"],
+		].map(([v, label]) => '<option value="' + v + '"' + (state.priceFilter === v ? " selected" : "") + ">" + label + "</option>").join("");
+
+		const fpOpts = [
+			["", "Cualquier rendimiento"],
+			["10", "FP/partido ≥ 10"],
+			["15", "FP/partido ≥ 15"],
+			["20", "FP/partido ≥ 20"],
+		].map(([v, label]) => '<option value="' + v + '"' + (state.fpFilter === v ? " selected" : "") + ">" + label + "</option>").join("");
 
 		const rows = slice.map((p) => {
 			const team = { name: p.team, logo: (teamById(p.teamId) || {}).logo };
@@ -1034,7 +1206,7 @@
 					'<td class="num-strong">' + fmt(p.avgPts) + "</td>" +
 					'<td class="pts-strong">' + fmt(p.avgFp) + "</td>" +
 					'<td class="price">' + p.price + "</td>" +
-					'<td><button class="btn btn-sm ' + (inSquad || !canFichar || teamLocked ? "btn-ghost" : "btn-primary") + '" data-add="' + esc(p.id) + '"' +
+					'<td><button class="btn btn-sm ' + (inSquad || !canFichar || teamLocked ? "btn-ghost" : "btn-add") + '" data-add="' + esc(p.id) + '"' +
 						(inSquad || !canFichar || teamLocked ? " disabled" : "") + ">" + addLabel + "</button></td>" +
 				"</tr>"
 			);
@@ -1047,12 +1219,30 @@
 			'<div class="toolbar">' +
 				'<input class="search" id="searchInput" type="search" placeholder="Buscar jugador o equipo…" value="' + esc(state.search) + '">' +
 				'<select class="search" id="teamFilter">' + teamOptions + "</select>" +
+				'<select class="search" id="priceFilter">' + priceOpts + "</select>" +
+				'<select class="search" id="fpFilter">' + fpOpts + "</select>" +
 				'<select class="search" id="sortSelect">' + sortOpts + "</select>" +
 			"</div>" +
+			'<details class="explain"><summary>Qué significa cada columna</summary><div class="rules">' +
+				'<span class="rule"><b>PJ</b> partidos jugados</span>' +
+				'<span class="rule"><b>PTS</b> puntos anotados</span>' +
+				'<span class="rule"><b>T3</b> triples</span>' +
+				'<span class="rule"><b>Media</b> puntos por partido</span>' +
+				'<span class="rule"><b>FP/partido</b> fantasy medio</span>' +
+				'<span class="rule"><b>cr</b> créditos de precio</span>' +
+			"</div></details>" +
 			(list.length === 0
 				? '<div class="empty"><div class="big">🔎</div><p>No hay jugadores que encajen con la búsqueda.</p></div>'
-				: '<div class="card"><div class="card-body tight"><div class="table-wrap"><table class="data">' +
-					"<thead><tr><th class='left'>Jugador</th><th>PJ</th><th>PTS</th><th>T3</th><th>Media</th><th>FP</th><th>Precio</th><th></th></tr></thead>" +
+				: '<div class="card"><div class="card-body tight"><div class="table-wrap scroll"><table class="data">' +
+					"<thead><tr>" +
+						sortHead("name", "Jugador", "Nombre del jugador", "left") +
+						sortHead("gp", "PJ", "Partidos jugados") +
+						sortHead("pts", "PTS", "Puntos anotados") +
+						sortHead("t3", "T3", "Triples anotados") +
+						sortHead("avgPts", "Media", "Puntos por partido") +
+						sortHead("avgFp", "FP/partido", "Puntos fantasy por partido") +
+						sortHead("price", "Precio", "Precio en créditos") +
+						"<th></th></tr></thead>" +
 					"<tbody>" + rows + "</tbody></table></div>" +
 					(list.length > PAGE_SIZE
 						? '<div class="pager" style="padding:0 14px 14px"><span>Página ' + (state.page + 1) + " de " + pages + "</span>" +
@@ -1076,8 +1266,8 @@
 				'<div class="row">' +
 					'<div class="field" style="flex:1 1 190px"><label for="newTeamGroup">Grupo</label>' +
 						'<select id="newTeamGroup" name="groupId">' + options + "</select></div>" +
-					'<div class="field" style="flex:1 1 190px"><label for="newTeamName">Nombre (opcional)</label>' +
-						'<input id="newTeamName" name="teamName" maxlength="40" placeholder="Quinteto ' + esc(groupShort(target.id)) + '"></div>' +
+					'<div class="field" style="flex:1 1 190px"><label for="newTeamName">Nombre del equipo</label>' +
+						'<input id="newTeamName" name="teamName" required minlength="2" maxlength="40" placeholder="Ej. Los Tigres del barrio"></div>' +
 				"</div>" +
 				'<div class="row"><button class="btn btn-primary btn-sm" type="submit">Crear equipo</button>' +
 					'<button class="btn btn-sm btn-ghost" type="button" id="cancelCreate">Cancelar</button></div>' +
@@ -1101,8 +1291,10 @@
 
 		return (
 			'<div class="team-bar"><span class="label">Mis equipos</span>' + chips +
-			'<button class="btn btn-sm" data-create-team>+ Nuevo equipo</button>' +
-			(squad.id ? '<button class="btn btn-sm btn-danger" data-delete-team="' + esc(squad.id) + '">Borrar equipo</button>' : "") +
+			'<button class="btn btn-sm btn-quiet" data-create-team>+ Nuevo equipo</button>' +
+			(squad.id
+				? '<span class="danger-zone"><button class="btn btn-sm btn-danger" data-delete-team="' + esc(squad.id) + '">Borrar equipo</button></span>'
+				: "") +
 			"</div>" +
 			(state.createOpen ? createTeamForm() : "")
 		);
@@ -1112,18 +1304,26 @@
 		const meta = state.data.meta;
 		if (state.user && !state.teams.length) {
 			return (
-				'<div class="section-head"><h2>Mi quinteto</h2><span class="sub">Jornada ' + meta.nextRound + " · " + esc((gamesForRound(meta.nextRound)[0] || {}).date || "") + "</span></div>" +
+				'<div class="section-head"><h2>Mi quinteto</h2><span class="sub">J' + meta.nextRound + " · " + esc(fmtDay((gamesForRound(meta.nextRound)[0] || {}).date || "")) + "</span></div>" +
 				teamBar() +
 				'<div class="empty"><div class="big">🏀</div>' +
 					"<p><b>Sin equipo no puedes fichar jugadores.</b></p>" +
 					'<p class="dim" style="margin-top:6px">Crea tu primer equipo con «+ Nuevo equipo» y elige su grupo.</p></div>'
 			);
 		}
+		if (state.user && !state.ligaLoaded && !state.ligaLoading) {
+			loadLiga().then(() => {
+				if (state.tab === "quinteto") render();
+			});
+		}
 		const used = usedCredits();
 		const remaining = meta.budget - used;
 		const pct = Math.min(100, (used / meta.budget) * 100);
 		const complete = squad.players.length === meta.squadSize;
 		const projected = squadPoints(squad.players, squad.captain, true);
+		const mine = myStanding();
+		const info = marketInfo();
+		const countdownTarget = info.nextAt || info.lockAt;
 
 		const slots = [];
 		for (let i = 0; i < meta.squadSize; i++) {
@@ -1141,46 +1341,44 @@
 			const isCap = squad.captain === id;
 			slots.push(
 				'<div class="slot filled">' +
-					'<button class="captain' + (isCap ? " on" : "") + '" data-captain="' + esc(id) + '" title="Capitán: puntúa doble">' + (isCap ? "C ★" : "C") + "</button>" +
+					'<button class="captain' + (isCap ? " on" : "") + '" data-captain="' + esc(id) + '" title="' +
+						(isCap ? "Quitar capitán" : "Hacer capitán") + ' (puntúa ×2)">' + (isCap ? "★" : "☆") + "</button>" +
 					'<button class="remove" data-remove="' + esc(id) + '" aria-label="Quitar">&times;</button>' +
 					logo(team, "lg") +
 					'<span class="p-name">' + esc(p.name) + "</span>" +
 					'<span class="p-team">' + esc(p.team) + "</span>" +
 					'<span class="p-fp">' + fmt(roundFp(p)) + " <small>FP</small></span>" +
-					'<span class="p-price">' + p.price + " créditos</span>" +
+					(isCap ? '<em class="x2">×2</em>' : "") +
+					'<span class="p-price">' + p.price + " cr</span>" +
 				"</div>"
 			);
 		}
 
-		const cheapest = marketPlayers().slice().sort((a, b) => a.price - b.price);
-		let hint = "";
-		if (!complete) {
-			hint = "Te faltan " + (meta.squadSize - squad.players.length) + " jugadores. Pulsa una plaza vacía para ir al mercado.";
-		} else if (remaining < (cheapest[0] ? cheapest[0].price : 0)) {
-			hint = "Quinteto completo. Recuerda que puedes cambiar de capitán en cualquier momento.";
-		} else {
-			hint = "Quinteto completo. Aún te sobran " + remaining + " créditos.";
-		}
+		const budgetState = remaining < 0 ? " over" : remaining <= 5 ? " near" : "";
 
 		return (
-			'<div class="section-head"><h2>Mi quinteto</h2><span class="sub">Jornada ' + meta.nextRound + " · " + esc((gamesForRound(meta.nextRound)[0] || {}).date || "") + "</span></div>" +
+			'<div class="section-head"><h2>Mi quinteto</h2><span class="sub">J' + meta.nextRound + " · " + esc(fmtDay((gamesForRound(meta.nextRound)[0] || {}).date || "")) + "</span></div>" +
 			teamBar() +
 			marketNotice() +
-			'<div class="badge-line">' + (lockedTeamSet().size
-				? lockedTeamSet().size + " equipos ya en juego · el resto sigue en el mercado"
-				: "Mercado abierto") + "</div>" +
-			'<div class="budget-bar">' +
-				'<div class="budget-num">' + remaining + "<small>Créditos libres</small></div>" +
-				'<div class="budget-track' + (remaining < 0 ? " over" : "") + '"><i style="width:' + pct + '%"></i></div>' +
-				'<div class="budget-num">' + fmt(used, 0) + "<small>de " + meta.budget + " usados</small></div>" +
+			'<div class="market-pill' + (info.locked ? " locked" : "") + '">' +
+				(info.locked
+					? "Mercado cerrado para los equipos que ya han jugado"
+					: countdownTarget
+						? 'Mercado abierto · cierra en <b id="countdownText">' + countdownText(countdownTarget) + "</b>"
+						: "Mercado abierto") +
+				"</div>" +
+			'<div class="budget-bar' + budgetState + '">' +
+				'<div class="budget-num">' + fmt(used, 0) + "/" + meta.budget + "<small>créditos</small></div>" +
+				'<div class="budget-track"><i style="width:' + pct + '%"></i></div>' +
+				'<div class="source-note" style="margin:0">' + (remaining < 0 ? "Te has pasado por " + Math.abs(remaining) : "Te quedan " + remaining) + " cr</div>" +
 			"</div>" +
 			'<div class="source-note">Mercado: ' + esc(squad.groupId ? groupShort(squad.groupId) : "todos los clubes") + "</div>" +
-			'<div class="pitch"><div class="slots">' + slots.join("") + "</div></div>" +
-			'<div class="alert' + (complete ? " ok" : "") + '">' + esc(hint) + "</div>" +
+			'<div class="court"><div class="court-lines" aria-hidden="true"></div><div class="slots">' + slots.join("") + "</div></div>" +
+			(complete ? "" : '<p class="source-note">Te faltan ' + (meta.squadSize - squad.players.length) + " jugadores. Pulsa una plaza vacía para ir al mercado.</p>") +
 			'<div class="lineup-summary">' +
 				'<div class="summary-box"><span>Puntos proyectados</span><b>' + fmt(projected) + "</b></div>" +
-				'<div class="summary-box"><span>Media por jornada</span><b>' + fmt(squadPoints(squad.players, squad.captain, false)) + "</b></div>" +
-				'<div class="summary-box"><span>Capitán</span><b style="font-size:19px">' + esc(squad.captain && playerById(squad.captain) ? playerById(squad.captain).name : "—") + "</b></div>" +
+				'<div class="summary-box"><span>Tu posición en la liga</span><b>' + (mine ? mine.position + "º" : "—") + "</b></div>" +
+				'<div class="summary-box"><span>Capitán ×2</span><b style="font-size:19px">' + esc(squad.captain && playerById(squad.captain) ? playerById(squad.captain).name : "—") + "</b></div>" +
 			"</div>" +
 			'<div class="rules">' +
 				'<span class="rule">' + meta.squadSize + " jugadores</span>" +
@@ -1189,7 +1387,7 @@
 				'<span class="rule">Capitán <b>×2</b></span>' +
 			"</div>" +
 			'<div class="toolbar" style="margin-top:18px">' +
-				'<button class="btn btn-danger" id="clearSquad"' + (squad.players.length ? "" : " disabled") + ">Vaciar</button>" +
+				'<button class="btn btn-danger" id="clearSquad"' + (squad.players.length ? "" : " disabled") + ">Vaciar quinteto</button>" +
 			"</div>"
 		);
 	}
@@ -1253,8 +1451,13 @@
 		});
 	}
 
+	function sortedStandings(list) {
+		return list.slice().sort((a, b) =>
+			(Number(b.complete) - Number(a.complete)) || (b.season - a.season));
+	}
+
 	function ligaList() {
-		return state.standings.filter((r) => !state.ligaGroup || r.groupId === state.ligaGroup);
+		return sortedStandings(state.standings.filter((r) => !state.ligaGroup || r.groupId === state.ligaGroup));
 	}
 
 	function standingsTable(list, nextRound, emptyHtml) {
@@ -1263,23 +1466,25 @@
 		}
 		const rows = list.map((r, i) => {
 			const initials = String(r.teamName || "?").split(/\s+/).slice(0, 2).map((w) => w[0]).join("");
+			const rowCls = [r.isMine ? "is-me" : "", r.complete ? "" : "is-incomplete"].filter(Boolean).join(" ");
 			return (
-				"<tr class='" + (r.isMine ? "is-me" : "") + "'>" +
-					'<td><span class="pos' + (i < 3 ? " top" : "") + '">' + (i + 1) + "</span></td>" +
+				'<tr class="' + rowCls + '">' +
+					"<td>" + posBadge(i + 1) + "</td>" +
 					'<td class="left"><div class="team-cell"><span class="logo sm logo-fallback">' + esc(initials) + "</span>" +
 						"<div><span class='name'>" + esc(r.teamName) + (r.isMine ? " (tú)" : "") + "</span>" +
 						"<span class='sub'>" + esc(r.nickname) + " · " + r.players + " jugadores" +
 							(r.complete ? "" : " · incompleto") + "</span></div></div></td>" +
 					"<td>" + esc(r.groupLabel) + "</td>" +
 					'<td class="num-strong">' + (r.complete ? fmt(r.round) : "—") + "</td>" +
-					'<td class="pts-strong">' + fmt(r.season) + "</td>" +
+					'<td class="' + (r.complete ? "pts-strong" : "dim") + '">' + fmt(r.season) + "</td>" +
 				"</tr>"
 			);
 		}).join("");
 		return (
 			'<div class="card"><div class="card-body tight"><div class="table-wrap"><table class="data">' +
 				"<thead><tr><th>#</th><th class='left'>Equipo</th><th>Grupo</th><th>Proy. J" + nextRound + "</th><th>Media total</th></tr></thead>" +
-				"<tbody>" + rows + "</tbody></table></div></div></div>"
+				"<tbody>" + rows + "</tbody></table></div></div></div>" +
+			'<div class="legend"><span>Los equipos incompletos aparecen al final hasta que fichan ' + state.data.meta.squadSize + " jugadores.</span></div>"
 		);
 	}
 
@@ -1337,7 +1542,7 @@
 			return '<div class="empty"><div class="big">🏀</div><p>Cargando la liga…</p></div>';
 		}
 		const item = detail.league;
-		const standings = Array.isArray(detail.standings) ? detail.standings : [];
+		const standings = sortedStandings(Array.isArray(detail.standings) ? detail.standings : []);
 		const myPos = standings.findIndex((r) => r.isMine) + 1;
 		const leagueGroup = item.groupId || ALL_GROUPS;
 		const myTeams = state.teams.filter((t) => leagueGroup === ALL_GROUPS || t.groupId === leagueGroup);
@@ -1414,20 +1619,23 @@
 			});
 		}
 
-		const groupChips = [["", "Todos"]].concat(state.data.groups.map((g) => [g.id, groupName(g)]))
-			.map(([id, label]) =>
-				'<button class="chip' + (state.ligaGroup === id ? " active" : "") + '" data-liga-group="' + esc(id) + '">' + esc(label) + "</button>"
-			).join("");
+				const groupChips = '<div class="segmented" style="margin:4px 0 14px">' +
+			[["", "Todos"]].concat(state.data.groups.map((g) => [g.id, groupName(g)]))
+				.map(([id, label]) =>
+					'<button class="' + (state.ligaGroup === id ? "active" : "") + '" data-liga-group="' + esc(id) + '">' + esc(label) + "</button>"
+				).join("") + "</div>";
 
 		const leagueChips = state.user
-			? '<div class="chips" style="margin:4px 0 12px">' +
-				'<button class="chip' + (!state.leagueId ? " active" : "") + '" data-league="general">Liga general</button>' +
+			? '<div class="segmented" style="margin:4px 0 10px">' +
+				'<button class="' + (!state.leagueId ? "active" : "") + '" data-league="general">Liga general</button>' +
 				state.leagues.map((l) =>
-					'<button class="chip' + (state.leagueId === l.id ? " active" : "") + '" data-league="' + esc(l.id) + '">' + esc(l.name) + "</button>"
+					'<button class="' + (state.leagueId === l.id ? "active" : "") + '" data-league="' + esc(l.id) + '">' + esc(l.name) + "</button>"
 				).join("") +
-				'<button class="btn btn-sm" data-league-create>+ Crear liga privada</button>' +
-				'<button class="btn btn-sm btn-ghost" data-league-join>Unirme con código</button>' +
-			"</div>"
+				"</div>" +
+				'<div class="toolbar" style="margin-bottom:12px">' +
+					'<button class="btn btn-sm" data-league-create>Crear liga privada</button>' +
+					'<button class="btn btn-sm btn-quiet" data-league-join>Unirme con código</button>' +
+				"</div>"
 			: "";
 
 		const list = state.leagueId ? [] : ligaList();
@@ -1449,7 +1657,7 @@
 			(state.ligaError ? '<div class="alert">' + esc(state.ligaError) + "</div>" : "") +
 			(state.leagueId
 				? leagueLeaderboard()
-				: '<div class="chips" style="margin:4px 0 14px">' + groupChips + "</div>" +
+				: groupChips +
 					standingsTable(list, meta.nextRound, emptyStandings) +
 					(list.length
 						? '<div class="alert' + (myPos > 0 && myPos <= 3 ? " ok" : "") + '">' +
@@ -1658,8 +1866,23 @@
 	// ------------------------------------------------------------ events
 	function bind() {
 		document.addEventListener("click", (e) => {
+			const userMenu = $("#userMenu");
+			if (userMenu && userMenu.open && !e.target.closest("#userMenu")) userMenu.open = false;
+
 			const tab = e.target.closest(".tab");
 			if (tab) return go(tab.dataset.tab);
+
+			const sortBtn = e.target.closest("[data-sort]");
+			if (sortBtn) {
+				const key = sortBtn.dataset.sort;
+				if (state.sortKey === key) state.sortDir = -state.sortDir;
+				else {
+					state.sortKey = key;
+					state.sortDir = key === "name" ? 1 : -1;
+				}
+				state.page = 0;
+				return render();
+			}
 
 			if (e.target.closest("[data-live-refresh]")) {
 				loadLive(false).then(() => {
@@ -1759,7 +1982,11 @@
 			const copy = e.target.closest("[data-copy]");
 			if (copy) return copyCode(copy.dataset.copy);
 
-			if (e.target.closest("#nickBtn")) return openNickname();
+			if (e.target.closest("#nickBtn")) {
+				const menu = $("#userMenu");
+				if (menu) menu.open = false;
+				return openNickname();
+			}
 
 			if (e.target.closest("[data-create-team]")) {
 				state.createOpen = !state.createOpen;
@@ -1802,6 +2029,16 @@
 		document.addEventListener("change", (e) => {
 			if (e.target.id === "teamFilter") {
 				state.teamFilter = e.target.value;
+				state.page = 0;
+				render();
+			}
+			if (e.target.id === "priceFilter") {
+				state.priceFilter = e.target.value;
+				state.page = 0;
+				render();
+			}
+			if (e.target.id === "fpFilter") {
+				state.fpFilter = e.target.value;
 				state.page = 0;
 				render();
 			}
@@ -1885,10 +2122,7 @@
 				const logged = await restoreSession();
 				if (!logged) squad = cloneSquad(guestSquad);
 				updateSquadBadge();
-				const date = new Date(data.meta.generatedAt);
-				$("#updatedAt").textContent = date.toLocaleDateString("es-ES", {
-					day: "2-digit", month: "long", year: "numeric",
-				});
+				$("#updatedAt").textContent = fmtIso(data.meta.generatedAt);
 				bind();
 				render();
 			})
