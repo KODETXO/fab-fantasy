@@ -79,30 +79,55 @@ def discover_groups(html: str) -> list[dict]:
     return groups
 
 
+def same_week(calendar_date: str, day: int, month: int) -> bool:
+    """True if the jornada date is the calendar date or within that same week
+    (the calendar only knows the Sunday of the round, matches play Fri-Sun)."""
+    m = re.match(r"(\d{1,2})/(\d{1,2})/(\d{4})", str(calendar_date or ""))
+    if not m:
+        return False
+    try:
+        cal = datetime(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+        jor = datetime(int(m.group(3)), month, day)
+    except ValueError:
+        return False
+    return abs((jor - cal).days) <= 7
+
+
 # ------------------------------------------------------- upcoming schedule
-def parse_live_schedule(html: str) -> dict[tuple[str, str], dict]:
-    """Upcoming matches from the "jornada" tab: real date, time and venue.
+def parse_live_schedule(html: str) -> dict[tuple[str, str], list[dict]]:
+    """Matches listed in the "jornada" tab: real date, time, venue and score.
 
     The calendar only knows the jornada date, so this section is authoritative
     for the next matches (including postponed games and their kickoff times).
+    It also lists, as finished, a postponed game that has just been played.
     """
-    schedule: dict[tuple[str, str], dict] = {}
+    schedule: dict[tuple[str, str], list[dict]] = {}
     for block in re.split(r'<article class="partido[^"]*"', html)[1:]:
         badge = re.search(r'<span class="badge[^"]*">([^<]+)<', block)
+        fecha = re.search(r'<span class="fecha">([^<]+)<', block)
         hora = re.search(r'<span class="hora">([^<]+)<', block)
         pista = re.search(r'<span class="pista">(.*?)</span>', block, re.S)
         teams = list(dict.fromkeys(re.findall(r'href="equipo/[0-9a-f]+/([0-9a-f]+)"', block)))
         if not badge or len(teams) < 2:
             continue
+        # Pending matches carry the date in the badge; finished ones (e.g. a
+        # postponed game just played) in the "fecha" line: "Mar 01/12 19:10".
         day_month = re.search(r'(\d{1,2})/(\d{1,2})', clean(badge.group(1)))
+        if not day_month and fecha:
+            day_month = re.search(r'(\d{1,2})/(\d{1,2})', clean(fecha.group(1)))
         if not day_month:
             continue
-        schedule[tuple(sorted(teams[:2]))] = {
+        clock = hora or re.search(r'(\d{1,2}:\d{2})', clean(fecha.group(1)) if fecha else "")
+        final_scores = [
+            int(s) for s in re.findall(r'<span class="marcador">(\d+)</span>', block)
+        ]
+        schedule.setdefault(tuple(sorted(teams[:2])), []).append({
             "day": int(day_month.group(1)),
             "month": int(day_month.group(2)),
-            "time": clean(hora.group(1)) if hora else "",
+            "time": clean(clock.group(1)) if clock else "",
             "venue": clean(pista.group(1)) if pista else "",
-        }
+            "score": tuple(final_scores[:2]) if len(final_scores) >= 2 else None,
+        })
     return schedule
 
 
@@ -350,22 +375,55 @@ def main() -> None:
         group["teams"] = sorted(group_ids)
         out_groups.append(group)
 
+    # La instantánea anterior recuerda qué partidos se aplazaron: la jornada
+    # solo lo cuenta mientras son el próximo partido o se acaban de jugar.
+    previous: dict[tuple, dict] = {}
+    if os.path.exists(DATA_PATH):
+        try:
+            with open(DATA_PATH, encoding="utf-8") as fh:
+                for g in json.load(fh).get("games", []):
+                    key = (g.get("round"),) + tuple(sorted((g["local"]["id"], g["visitante"]["id"])))
+                    previous[key] = g
+        except (ValueError, KeyError):
+            previous = {}
+
     # Real date/time/venue for the next matches, straight from the jornada tab.
     live_schedule = parse_live_schedule(jornada_html)
+    first_pending = min((g["round"] for g in all_games if not g.get("played")), default=None)
+
+    def find_slot(game: dict, pair: tuple) -> dict | None:
+        """Pick the jornada entry that belongs to this game (same fixture
+        repeats every season, so the date and the score disambiguate)."""
+        entries = live_schedule.get(pair) or []
+        for info in entries:
+            in_week = same_week(game.get("calendarDate"), info["day"], info["month"])
+            if game.get("played"):
+                if info["score"] == (game.get("homeScore"), game.get("awayScore")):
+                    return info
+            elif info["score"] is None and (in_week or game["round"] == first_pending):
+                return info
+        return None
+
     for game in all_games:
-        if game.get("played"):
+        pair = tuple(sorted((game["local"]["id"], game["visitante"]["id"])))
+        info = find_slot(game, pair)
+        if info:
+            year = re.search(r"(\d{4})\s*$", str(game.get("calendarDate") or ""))
+            if year:
+                day, month = info["day"], info["month"]
+                game["date"] = f"{day:02d}/{month:02d}/{year.group(1)}"
+            if info["time"]:
+                game["time"] = info["time"]
+            if info["venue"]:
+                game["venue"] = info["venue"]
+            if not same_week(game.get("calendarDate"), info["day"], info["month"]):
+                game["postponed"] = True
             continue
-        info = live_schedule.get(tuple(sorted((game["local"]["id"], game["visitante"]["id"]))))
-        if not info:
-            continue
-        year = re.search(r"(\d{4})\s*$", str(game.get("calendarDate") or ""))
-        if year:
-            day, month = info["day"], info["month"]
-            game["date"] = f"{day:02d}/{month:02d}/{year.group(1)}"
-        if info["time"]:
-            game["time"] = info["time"]
-        if info["venue"]:
-            game["venue"] = info["venue"]
+        old = previous.get((game["round"],) + pair)
+        if old and old.get("postponed"):
+            game["postponed"] = True
+            if old.get("date"):
+                game["date"] = old["date"]
 
     # Box scores for played games
     played = [g for g in all_games if g.get("played")]
@@ -373,8 +431,10 @@ def main() -> None:
     for i, game in enumerate(played, 1):
         html = fetch(f"ajax/damePartido.php?partido={game['id']}", f"box_{game['id']}.html")
         box = parse_box(html)
-        # The calendar date is authoritative (acta headers can show reschedules).
-        game["date"] = game.get("calendarDate", "") or box["date"]
+        # The calendar date is authoritative, except for postponed games: those
+        # were really played on the date the jornada tab reported.
+        if not game.get("postponed"):
+            game["date"] = game.get("calendarDate", "") or box["date"]
         game["time"] = box["time"]
         game["venue"] = box["venue"]
         for side, b in zip(("home", "away"), box["boxes"]):

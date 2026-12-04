@@ -2,10 +2,11 @@ name: Actualizar datos de la liga
 
 on:
   schedule:
-    # Durante el fin de semana (días de partido) se comprueba cada hora.
-    - cron: "0 7-23 * * 6,0"
-    # Resto de la semana, una vez al día para recoger aplazamientos.
-    - cron: "0 6 * * 1-5"
+    # De viernes a domingo (días de partido) se comprueba cada hora, de
+    # las 00:00 a las 23:00 UTC. GitHub no admite zonas horarias en el cron.
+    - cron: "0 * * * 5,6,0"
+    # De lunes a jueves, una vez al día para recoger aplazamientos.
+    - cron: "0 6 * * 1-4"
   workflow_dispatch:
 
 permissions:

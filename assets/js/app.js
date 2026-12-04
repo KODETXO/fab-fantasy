@@ -688,7 +688,7 @@
 				score +
 				'<div class="fixture-team away">' + logo(away) + "<span>" + esc(away.name) + "</span></div>" +
 				'<div class="fixture-meta">' +
-					(postponed ? '<span class="tag tag-apt">Aplazado · J' + game.round + "</span>" : "") +
+					(postponed || game.postponed ? '<span class="tag tag-apt">Aplazado · J' + game.round + "</span>" : "") +
 					'<span>' + esc(game.date || "") + "</span>" +
 					(meta ? "<span>" + meta + "</span>" : "") + "</div>" +
 			"</div>"
@@ -769,10 +769,28 @@
 				"</div>"
 			: "";
 
+		const resolved = state.data.games
+			.filter((g) => g.played && g.postponed)
+			.slice()
+			.sort((a, b) => a.round - b.round);
+		const resolvedHtml = resolved.length
+			? '<div class="section-head"><h2>Aplazados resueltos</h2><span class="sub">Partidos de jornadas anteriores ya jugados</span></div>' +
+				'<div class="grid-2">' +
+				state.data.groups.map((g) => {
+					const list = resolved.filter((x) => x.groupId === g.id);
+					if (!list.length) return "";
+					return '<section class="card"><div class="card-head"><h3>' + esc(groupName(g)) +
+						'</h3><span class="tag tag-apt">Aplazado</span></div>' +
+						'<div class="card-body">' + list.map((x) => gameRow(x, true)).join("") + "</div></section>";
+				}).join("") +
+				"</div>"
+			: "";
+
 		return (
 			renderHero() +
 			countdownCard() +
 			postponedHtml +
+			resolvedHtml +
 			'<div class="section-head"><h2>Próxima jornada</h2>' +
 				'<span class="sub">Jornada ' + meta.nextRound + " · " + esc((gamesForRound(meta.nextRound)[0] || {}).date || "") + "</span></div>" +
 			'<div class="grid-2">' +

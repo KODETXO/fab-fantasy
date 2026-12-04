@@ -99,9 +99,10 @@ consulta el marcador de la federación cada 30 segundos a través de `/api/live`
 una caché en `.cache/` para no repetir peticiones.
 
 En producción esto se hace solo: el workflow `.github/workflows/update-data.yml`
-comprueba los datos **cada hora los fines de semana** (y una vez al día el resto de la
-semana), pero solo publica cuando han terminado **todos los partidos de la jornada más
-reciente**; entonces hace commit y push a `master`, lo que dispara el despliegue de Vercel.
+comprueba los datos **cada hora de viernes a domingo**, de las 00:00 a las 23:00 UTC
+(GitHub no admite zonas horarias en el cron), y una vez al día de lunes a jueves, pero
+solo publica cuando han terminado **todos los partidos de la jornada más reciente**;
+entonces hace commit y push a `master`, lo que dispara el despliegue de Vercel.
 También se puede lanzar a mano desde *Actions → Actualizar datos de la liga → Run workflow*.
 
 ## Puntuación fantasy
