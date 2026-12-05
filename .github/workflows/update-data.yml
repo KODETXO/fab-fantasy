@@ -2,10 +2,13 @@ name: Actualizar datos de la liga
 
 on:
   schedule:
-    # De viernes a domingo (días de partido) se comprueba cada hora, de
-    # las 00:00 a las 23:00 UTC. GitHub no admite zonas horarias en el cron.
-    - cron: "0 * * * 5,6,0"
-    # De lunes a jueves, una vez al día para recoger aplazamientos.
+    # De viernes a domingo (días de partido) se comprueba cada 15 minutos
+    # entre las 06:00 y las 22:00 UTC, para publicar cada resultado en cuanto
+    # la federación lo da por finalizado. GitHub no admite zonas horarias.
+    - cron: "*/15 6-22 * * 5,6,0"
+    # El resto de horas y de lunes a jueves, una vez al día para recoger
+    # aplazamientos y cambios de clasificación.
+    - cron: "0 0,23 * * 5,6,0"
     - cron: "0 6 * * 1-4"
   workflow_dispatch:
 
@@ -58,7 +61,7 @@ jobs:
           print(f"OK: {len(data['games'])} partidos, {len(data['players'])} jugadores")
           PY
 
-      - name: Decidir si la jornada ya ha terminado
+      - name: Decidir si hay algún resultado nuevo
         id: gate
         run: |
           python3 - <<'PY'
@@ -70,21 +73,32 @@ jobs:
               new = json.load(fh)
           old = json.loads(subprocess.check_output(["git", "show", "HEAD:data/league.json"], text=True))
 
-          latest = max((g["round"] for g in new["games"] if g.get("played")), default=0)
-          round_games = [g for g in new["games"] if g["round"] == latest]
-          played = sum(1 for g in round_games if g.get("played"))
-          if not round_games or played != len(round_games):
-              print(f"Jornada {latest} en juego ({played}/{len(round_games)} partidos); no se publica todavía.")
+          def results(doc):
+              return {
+                  g["id"]: (g.get("round"), g.get("played"), g.get("homeScore"), g.get("awayScore"))
+                  for g in doc.get("games", [])
+              }
+
+          before, after = results(old), results(new)
+          # Un partido "acaba" cuando pasa a jugado o cuando cambia su marcador.
+          finished = [
+              gid for gid, (rnd, played, home, away) in after.items()
+              if played and (
+                  gid not in before
+                  or not before[gid][1]
+                  or before[gid][2:] != (home, away)
+              )
+          ]
+
+          if not finished:
+              print("Ningún partido nuevo ha terminado; no hay nada que publicar.")
               sys.exit(0)
 
-          # El timestamp de generación cambia en cada ejecución y no es un dato.
-          for doc in (new, old):
-              doc.get("meta", {}).pop("generatedAt", None)
-          if new == old:
-              print(f"Jornada {latest} terminada, pero no hay cambios que publicar.")
-              sys.exit(0)
-
-          print(f"Jornada {latest} terminada ({played}/{len(round_games)} partidos): se publica.")
+          rounds = sorted({after[gid][0] for gid in finished})
+          print(f"{len(finished)} partido(s) terminado(s) en la J{','.join(map(str, rounds))}: se publica.")
+          for gid in finished:
+              rnd, _, home, away = after[gid]
+              print(f"  J{rnd} {gid}: {home}-{away}")
           open(".deploy", "w", encoding="utf-8").write("1")
           PY
 
