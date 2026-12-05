@@ -431,9 +431,10 @@ def main() -> None:
     for i, game in enumerate(played, 1):
         html = fetch(f"ajax/damePartido.php?partido={game['id']}", f"box_{game['id']}.html")
         box = parse_box(html)
-        # The calendar date is authoritative, except for postponed games: those
-        # were really played on the date the jornada tab reported.
-        if not game.get("postponed"):
+        # La fecha real del partido sale del apartado "jornada" (que distingue
+        # sábado y domingo); el calendario solo conoce el domingo de la jornada.
+        # Solo se usa el calendario si el partido no apareció allí.
+        if not game.get("date"):
             game["date"] = game.get("calendarDate", "") or box["date"]
         game["time"] = box["time"]
         game["venue"] = box["venue"]
@@ -508,9 +509,11 @@ def main() -> None:
     market = [p for p in player_list if p["gp"] >= 1]
 
     last_played = max((g["round"] for g in all_games if g.get("played")), default=0)
+    # Una jornada puede quedar a medias (partidos de sábado jugados y el de
+    # domingo pendiente): siguen siendo la jornada siguiente, no la posterior.
     upcoming = [
         g for g in all_games
-        if not g.get("played") and g["round"] > last_played
+        if not g.get("played") and g["round"] >= last_played
     ]
     next_round = min((g["round"] for g in upcoming), default=last_played + 1)
 

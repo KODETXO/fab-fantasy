@@ -773,11 +773,12 @@
 		return state.data.games.filter((g) => g.round === round && (!groupId || g.groupId === groupId));
 	}
 
-	function groupCard(group, round, played, defaultDate) {
-		const games = gamesForRound(round, group.id);
+	function groupCard(group, round, played, defaultDate, pendingOnly) {
+		const games = gamesForRound(round, group.id).filter((g) => !pendingOnly || !g.played);
 		const body = games.length
 			? games.map((g) => gameRow(g, played, defaultDate)).join("")
-			: '<div class="empty"><div class="big">🏀</div><p>Sin partidos en esta jornada.</p></div>';
+			: '<div class="empty"><div class="big">🏀</div><p>' +
+				(pendingOnly ? "Sin partidos pendientes en esta jornada." : "Sin partidos en esta jornada.") + "</p></div>";
 		return (
 			'<section class="card">' +
 				'<div class="card-head"><h3>' + esc(groupName(group)) + '</h3><span class="tag">' +
@@ -864,14 +865,16 @@
 			.slice()
 			.sort((a, b) => dateValue(b.date) - dateValue(a.date) || a.round - b.round);
 
+		const nextGames = gamesForRound(meta.nextRound).filter((g) => !g.played);
+		const nextDate = (nextGames[0] || {}).date;
 		return (
 			renderHero() +
 			countdownCard() +
 			postponedHtml +
 			'<div class="section-head"><h2>Próxima jornada</h2>' +
-				'<span class="sub">J' + meta.nextRound + " · " + esc(fmtDay((gamesForRound(meta.nextRound)[0] || {}).date || "")) + "</span></div>" +
+				'<span class="sub">J' + meta.nextRound + " · " + esc(fmtDay(nextDate)) + "</span></div>" +
 			'<div class="grid-2">' +
-				state.data.groups.map((g) => groupCard(g, meta.nextRound, false, (gamesForRound(meta.nextRound)[0] || {}).date)).join("") +
+				state.data.groups.map((g) => groupCard(g, meta.nextRound, false, nextDate, true)).join("") +
 			"</div>" +
 
 			'<div class="section-head"><h2>Últimos resultados</h2>' +
