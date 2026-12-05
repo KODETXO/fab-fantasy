@@ -43,6 +43,10 @@
 		liveLoaded: false,
 		liveLoading: false,
 		liveError: "",
+		modalKind: null,
+		modalPlayer: null,
+		modalTeam: null,
+		modalRound: null,
 	};
 
 	let squad = { id: null, name: "Mi quinteto", groupId: null, players: [], captain: null };
@@ -79,6 +83,11 @@
 		if (!m) return null;
 		const rawYear = m[3] ? Number(m[3]) : new Date().getFullYear();
 		return { d: +m[1], m: +m[2], y: rawYear < 100 ? 2000 + rawYear : rawYear };
+	}
+
+	function dateValue(value) {
+		const p = dateParts(value);
+		return p ? Date.UTC(p.y, p.m - 1, p.d) : 0;
 	}
 
 	function fmtDay(value) {
@@ -749,9 +758,9 @@
 		const showDate = Boolean(game.date) && game.date !== defaultDate;
 		return (
 			'<div class="fixture">' +
-				'<div class="' + homeCls + '">' + logo(home) + "<span>" + esc(home.name) + "</span></div>" +
+				'<div class="' + homeCls + '" data-club="' + esc(home.id) + '" title="Ver estadísticas del equipo">' + logo(home) + "<span>" + esc(home.name) + "</span></div>" +
 				score +
-				'<div class="' + awayCls + '">' + logo(away) + "<span>" + esc(away.name) + "</span></div>" +
+				'<div class="' + awayCls + '" data-club="' + esc(away.id) + '" title="Ver estadísticas del equipo">' + logo(away) + "<span>" + esc(away.name) + "</span></div>" +
 				'<div class="fixture-meta">' +
 					(postponed ? '<span class="tag tag-apt">Aplazado · J' + game.round + "</span>" : "") +
 					(showDate ? "<span>" + esc(fmtDay(game.date)) + "</span>" : "") +
@@ -848,28 +857,17 @@
 				"</div>"
 			: "";
 
-		const resolved = state.data.games
-			.filter((g) => g.played && g.postponed)
+		// Últimos resultados = la última jornada jugada + los aplazados que ya se
+		// han jugado. Los partidos de jornadas anteriores no se repiten aquí.
+		const recentGames = state.data.games
+			.filter((g) => g.played && (g.round === lastPlayed || g.postponed))
 			.slice()
-			.sort((a, b) => a.round - b.round);
-		const resolvedHtml = resolved.length
-			? '<div class="section-head"><h2>Partidos aplazados ya jugados</h2><span class="sub">Se jugaron después de su jornada original</span></div>' +
-				'<div class="grid-2">' +
-				state.data.groups.map((g) => {
-					const list = resolved.filter((x) => x.groupId === g.id);
-					if (!list.length) return "";
-					return '<section class="card"><div class="card-head"><h3>' + esc(groupName(g)) +
-						'</h3><span class="tag tag-apt">Aplazado</span></div>' +
-						'<div class="card-body">' + list.map((x) => gameRow(x, true, list[0].date)).join("") + "</div></section>";
-				}).join("") +
-				"</div>"
-			: "";
+			.sort((a, b) => dateValue(b.date) - dateValue(a.date) || a.round - b.round);
 
 		return (
 			renderHero() +
 			countdownCard() +
 			postponedHtml +
-			resolvedHtml +
 			'<div class="section-head"><h2>Próxima jornada</h2>' +
 				'<span class="sub">J' + meta.nextRound + " · " + esc(fmtDay((gamesForRound(meta.nextRound)[0] || {}).date || "")) + "</span></div>" +
 			'<div class="grid-2">' +
@@ -877,9 +875,16 @@
 			"</div>" +
 
 			'<div class="section-head"><h2>Últimos resultados</h2>' +
-				'<span class="sub">J' + lastPlayed + " · " + esc(fmtDay((gamesForRound(lastPlayed)[0] || {}).date || "")) + "</span></div>" +
+				'<span class="sub">J' + lastPlayed + " · " + esc(fmtDay((gamesForRound(lastPlayed)[0] || {}).date || "")) +
+				(recentGames.some((g) => g.postponed) ? " · incluye aplazados" : "") + "</span></div>" +
 			'<div class="grid-2">' +
-				state.data.groups.map((g) => groupCard(g, lastPlayed, true, (gamesForRound(lastPlayed)[0] || {}).date)).join("") +
+				state.data.groups.map((g) => {
+					const list = recentGames.filter((x) => x.groupId === g.id);
+					if (!list.length) return "";
+					return '<section class="card"><div class="card-head"><h3>' + esc(groupName(g)) +
+						'</h3><span class="tag">J' + lastPlayed + '</span></div>' +
+						'<div class="card-body">' + list.map((x) => gameRow(x, true, "")).join("") + "</div></section>";
+				}).join("") +
 			"</div>" +
 
 			'<div class="section-head"><h2>Top fantasy de la temporada</h2>' +
@@ -1063,7 +1068,7 @@
 			return (
 				'<tr' + (row.pos === 1 ? ' class="lead-row"' : "") + ">" +
 					"<td>" + posBadge(row.pos) + "</td>" +
-					'<td class="left"><div class="team-cell">' + logo(team, "sm") +
+					'<td class="left"><div class="team-cell club-link" data-club="' + esc(row.teamId) + '" title="Ver estadísticas del equipo">' + logo(team, "sm") +
 						'<div><span class="name">' + esc(row.name) + "</span>" +
 						'<span class="sub"><span class="win-bar"><i style="width:' + pct + '%"></i></span></span></div></div></td>' +
 					'<td class="j">' + row.played + "</td><td class=\"j\">" + row.won + "</td><td class=\"j\">" + row.lost + "</td>" +
@@ -1789,18 +1794,105 @@
 	}
 
 	// ------------------------------------------------------------ modal
+	function gameById(id) {
+		return state.data.games.find((g) => g.id === id);
+	}
+
+	function clubGames(teamId) {
+		return state.data.games
+			.filter((g) => g.local.id === teamId || g.visitante.id === teamId)
+			.sort((a, b) => a.round - b.round);
+	}
+
+	function gameOutcome(game, teamId) {
+		if (!game || !game.played || game.homeScore == null || game.awayScore == null) return null;
+		const home = game.local.id === teamId;
+		const mine = home ? game.homeScore : game.awayScore;
+		const theirs = home ? game.awayScore : game.homeScore;
+		return { mine, theirs, won: mine > theirs, opponent: home ? game.visitante : game.local };
+	}
+
+	function teamStanding(teamId) {
+		for (const group of state.data.groups) {
+			const row = group.standings.find((r) => r.teamId === teamId);
+			if (row) return { row, group };
+		}
+		return null;
+	}
+
+	function roundNav(label, meta, canPrev, canNext) {
+		return (
+			'<div class="round-nav">' +
+				'<button class="btn btn-sm btn-ghost" data-round-step="-1"' + (canPrev ? "" : " disabled") + ' aria-label="Jornada anterior">‹</button>' +
+				'<div class="round-nav-label"><b>' + label + "</b><span>" + meta + "</span></div>" +
+				'<button class="btn btn-sm btn-ghost" data-round-step="1"' + (canNext ? "" : " disabled") + ' aria-label="Jornada siguiente">›</button>' +
+			"</div>"
+		);
+	}
+
+	function openModal() {
+		$("#playerModal").classList.add("open");
+		$("#playerModal").setAttribute("aria-hidden", "false");
+	}
+
 	function openPlayer(id) {
 		const p = playerById(id);
 		if (!p) return;
-		const team = { name: p.team, logo: (teamById(p.teamId) || {}).logo };
-		const inSquad = squad.players.includes(id);
 		const logs = (p.log || []).slice().sort((a, b) => a.round - b.round);
+		state.modalKind = "player";
+		state.modalPlayer = id;
+		state.modalTeam = null;
+		state.modalRound = logs.length ? logs[logs.length - 1].round : null;
+		renderPlayerModal();
+		openModal();
+	}
+
+	function renderPlayerModal() {
+		const p = playerById(state.modalPlayer);
+		if (!p) return;
+		const team = { name: p.team, logo: (teamById(p.teamId) || {}).logo };
+		const inSquad = squad.players.includes(p.id);
+		const logs = (p.log || []).slice().sort((a, b) => a.round - b.round);
+		const index = logs.findIndex((l) => l.round === state.modalRound);
+		const pos = index >= 0 ? index : logs.length - 1;
+		const log = pos >= 0 ? logs[pos] : null;
+		const game = log ? gameById(log.gameId) : null;
+		const outcome = game ? gameOutcome(game, p.teamId) : null;
 		const maxFp = Math.max.apply(null, logs.map((l) => l.fp).concat([1]));
 		const bars = logs.map((l) =>
-			'<div class="log-bar" title="J' + l.round + ": " + fmt(l.fp) + ' FP">' +
+			'<button class="log-bar' + (log && l.round === log.round ? " active" : "") +
+				'" data-round-jump="' + l.round + '" title="J' + l.round + ": " + fmt(l.fp) + ' FP">' +
 				'<i style="height:' + Math.max(4, (l.fp / maxFp) * 100) + '%"></i>' +
-				"<span>J" + l.round + "</span></div>"
+				"<span>J" + l.round + "</span></button>"
 		).join("");
+		const cells = log
+			? [
+				["PTS", log.pts],
+				["T3", log.t3],
+				log.t2 != null ? ["T2", log.t2] : null,
+				log.tlMade != null ? ["TL", log.tlMade + "/" + log.tlAtt] : null,
+				["Faltas", log.fouls],
+				["FP", fmt(log.fp)],
+			].filter(Boolean).map(([label, value]) =>
+				"<div><span>" + label + "</span><b>" + value + "</b></div>"
+			).join("")
+			: "";
+		const resultTag = !game
+			? ""
+			: game.played && outcome
+				? '<span class="round-result ' + (outcome.won ? "win" : "loss") + '">' +
+					(outcome.won ? "V " : "D ") + outcome.mine + "–" + outcome.theirs + "</span>"
+				: '<span class="round-result pending">' +
+					(game.round < state.data.meta.nextRound ? "Aplazado" : "Por jugar") + "</span>";
+		const roundCard = log
+			? '<div class="round-card">' +
+				'<div class="round-card-top"><b>J' + log.round + "</b><span>vs " + esc(log.opponent) + "</span>" + resultTag + "</div>" +
+				'<div class="round-stats">' + cells + "</div>" +
+				'<div class="round-meta"><span>' + esc(fmtDay(game ? game.date : "")) + "</span>" +
+					(game && game.time ? "<span>" + esc(game.time) + " h</span>" : "") +
+					(game && game.venue ? "<span>" + esc(game.venue) + "</span>" : "") + "</div>" +
+				"</div>"
+			: '<div class="empty" style="padding:24px"><p>Sin partidos registrados esta temporada.</p></div>';
 
 		$("#modalBody").innerHTML =
 			'<div class="player-hero">' + logo(team, "lg") +
@@ -1816,21 +1908,153 @@
 				"<div><span>Faltas</span><b>" + p.fouls + "</b></div>" +
 				"<div><span>FP total</span><b>" + fmt(p.fp) + "</b></div>" +
 			"</div>" +
-			'<h3 style="font-size:18px;margin-top:8px">Puntos fantasy por jornada</h3>' +
+			'<div class="section-head" style="margin:20px 0 8px"><h3 style="font-size:18px;margin:0">Jornada a jornada</h3>' +
+				'<span class="sub">' + (logs.length ? "J" + logs[0].round + " – J" + logs[logs.length - 1].round : "Sin datos") + "</span></div>" +
+			(logs.length
+				? roundNav("Jornada " + log.round,
+					esc(log.opponent) + (game && game.date ? " · " + esc(fmtDay(game.date)) : ""),
+					pos > 0, pos < logs.length - 1)
+				: "") +
+			roundCard +
 			'<div class="log-chart">' + (bars || '<span class="dim">Sin partidos registrados</span>') + "</div>" +
 			'<div class="toolbar" style="margin-top:18px">' +
 				(inSquad
-					? '<button class="btn btn-danger" data-remove="' + esc(id) + '">Quitar del quinteto</button>'
-					: isPlayerLocked(id)
+					? '<button class="btn btn-danger" data-remove="' + esc(p.id) + '">Quitar del quinteto</button>'
+					: isPlayerLocked(p.id)
 						? '<button class="btn btn-ghost" disabled title="Su equipo ya está jugando">Equipo en juego</button>'
 						: state.user && !squad.id
 							? '<button class="btn btn-ghost" disabled title="Crea un equipo antes de fichar">Sin equipo</button>'
-							: '<button class="btn btn-primary" data-add="' + esc(id) + '">Fichar por ' + p.price + " créditos</button>") +
+							: '<button class="btn btn-primary" data-add="' + esc(p.id) + '">Fichar por ' + p.price + " créditos</button>") +
 				'<button class="btn btn-ghost" data-close>Cerrar</button>' +
 			"</div>";
+	}
 
-		$("#playerModal").classList.add("open");
-		$("#playerModal").setAttribute("aria-hidden", "false");
+	function openTeam(teamId, round) {
+		const team = teamById(teamId);
+		if (!team) return;
+		const games = clubGames(team.id);
+		const played = games.filter((g) => g.played);
+		state.modalKind = "team";
+		state.modalTeam = team.id;
+		state.modalPlayer = null;
+		const target = round != null ? round : played.length ? played[played.length - 1].round : (games[0] || {}).round;
+		state.modalRound = games.some((g) => g.round === target) ? target : (games[0] || {}).round;
+		renderTeamModal();
+		openModal();
+	}
+
+	function renderTeamModal() {
+		const team = teamById(state.modalTeam);
+		if (!team) return;
+		const standing = teamStanding(team.id);
+		const row = standing ? standing.row : null;
+		const group = standing ? standing.group : null;
+		const games = clubGames(team.id);
+		const outcomes = games.map((g) => gameOutcome(g, team.id)).filter(Boolean);
+		const won = outcomes.filter((o) => o.won).length;
+		const lost = outcomes.length - won;
+		const pf = outcomes.reduce((sum, o) => sum + o.mine, 0);
+		const pc = outcomes.reduce((sum, o) => sum + o.theirs, 0);
+		const diff = pf - pc;
+		const ppg = outcomes.length ? pf / outcomes.length : 0;
+		const form = teamForm(team.id, 5).map((r) =>
+			'<span class="form-chip ' + (r === "V" ? "win" : "loss") + '" title="' + (r === "V" ? "Victoria" : "Derrota") + '">' + r + "</span>"
+		).join("");
+		const index = games.findIndex((g) => g.round === state.modalRound);
+		const game = index >= 0 ? games[index] : null;
+		const outcome = game ? gameOutcome(game, team.id) : null;
+		const opponent = game ? (game.local.id === team.id ? game.visitante : game.local) : null;
+		const scoreTag = !game
+			? ""
+			: game.played && outcome
+				? '<span class="round-result ' + (outcome.won ? "win" : "loss") + '">' +
+					(outcome.won ? "V " : "D ") + outcome.mine + "–" + outcome.theirs + "</span>"
+				: '<span class="round-result pending">' +
+					(game.round < state.data.meta.nextRound ? "Aplazado" : "Por jugar") + "</span>";
+		const teams = state.data.teams.slice().sort((a, b) => a.name.localeCompare(b.name, "es"));
+		const teamIndex = teams.findIndex((t) => t.id === team.id);
+		const options = state.data.groups.map((g) =>
+			'<optgroup label="' + esc(groupName(g)) + '">' +
+				teams.filter((t) => t.groupId === g.id).map((t) =>
+					'<option value="' + esc(t.id) + '"' + (t.id === team.id ? " selected" : "") + ">" + esc(t.name) + "</option>"
+				).join("") + "</optgroup>"
+		).join("");
+		const roster = state.data.players.filter((p) => p.teamId === team.id).sort((a, b) => b.fp - a.fp);
+		const rosterRows = roster.map((p) =>
+			"<tr>" +
+				'<td class="left"><div class="player-cell" data-player="' + esc(p.id) + '"><div>' +
+					'<span class="name">' + esc(p.name) + '</span><span class="sub">#' + p.dorsal + "</span></div></div></td>" +
+				"<td>" + p.gp + "</td><td>" + p.pts + '</td><td class="pts-strong">' + fmt(p.avgFp) +
+				'</td><td class="dim">' + fmt(p.fp) + "</td></tr>"
+		).join("");
+		const diffLabel = (diff > 0 ? "+" : "") + diff;
+
+		$("#modalBody").innerHTML =
+			'<div class="player-hero">' + logo(team, "lg") +
+				"<div><h2 id='modalName'>" + esc(team.name) + "</h2>" +
+				'<div class="sub">' + esc(group ? groupName(group) : "") +
+					(row ? " · " + row.pos + "º · " + row.points + " pts" : "") + "</div></div></div>" +
+			'<div class="stat-grid">' +
+				"<div><span>Jugados</span><b>" + outcomes.length + "</b></div>" +
+				"<div><span>Ganados</span><b>" + won + "</b></div>" +
+				"<div><span>Perdidos</span><b>" + lost + "</b></div>" +
+				"<div><span>Puntos liga</span><b>" + (row ? row.points : won * 2 + lost) + "</b></div>" +
+				"<div><span>PF</span><b>" + pf + "</b></div>" +
+				"<div><span>PC</span><b>" + pc + "</b></div>" +
+				"<div><span>DIF</span><b>" + diffLabel + "</b></div>" +
+				"<div><span>PPP</span><b>" + fmt(ppg) + "</b></div>" +
+			"</div>" +
+			'<div class="round-meta" style="margin:-6px 0 14px"><span>Racha</span><span class="form-list">' +
+				(form || '<span class="dim">—</span>') + "</span></div>" +
+			'<div class="team-nav-row">' +
+				'<button class="btn btn-sm btn-ghost" data-team-step="-1"' + (teamIndex > 0 ? "" : " disabled") + ' aria-label="Equipo anterior">‹</button>' +
+				'<select class="search" id="teamPickerModal" aria-label="Elegir equipo">' + options + "</select>" +
+				'<button class="btn btn-sm btn-ghost" data-team-step="1"' + (teamIndex < teams.length - 1 ? "" : " disabled") + ' aria-label="Equipo siguiente">›</button>' +
+			"</div>" +
+			(games.length && game
+				? roundNav("Jornada " + game.round, opponent ? "vs " + esc(opponent.name) : "", index > 0, index < games.length - 1)
+				: "") +
+			(game
+				? '<div class="round-card">' +
+					'<div class="round-card-top"><b>J' + game.round + "</b><span>" + (game.local.id === team.id ? "Local" : "Visitante") + "</span>" + scoreTag + "</div>" +
+					'<div class="round-meta" style="margin-top:0"><span>' + esc(fmtDay(game.date)) + "</span>" +
+						(game.time ? "<span>" + esc(game.time) + " h</span>" : "") +
+						(game.venue ? "<span>" + esc(game.venue) + "</span>" : "") + "</div>" +
+					"</div>"
+				: "") +
+			'<div class="section-head" style="margin:20px 0 8px"><h3 style="font-size:18px;margin:0">Jugadores</h3>' +
+				'<span class="sub">' + roster.length + " en el mercado</span></div>" +
+			(roster.length
+				? '<div class="table-wrap"><table class="data"><thead><tr><th class="left">Jugador</th><th>PJ</th><th>PTS</th>' +
+					"<th>FP/partido</th><th>FP total</th></tr></thead><tbody>" + rosterRows + "</tbody></table></div>"
+				: '<p class="dim">Sin jugadores registrados.</p>') +
+			'<div class="toolbar" style="margin-top:16px"><button class="btn btn-ghost" data-close>Cerrar</button></div>';
+	}
+
+	function stepRound(dir) {
+		if (state.modalKind === "player") {
+			const p = playerById(state.modalPlayer);
+			const rounds = (p && p.log ? p.log : []).map((l) => l.round).sort((a, b) => a - b);
+			const i = rounds.indexOf(state.modalRound);
+			if (i < 0 || rounds[i + dir] == null) return;
+			state.modalRound = rounds[i + dir];
+			renderPlayerModal();
+		} else if (state.modalKind === "team") {
+			const games = clubGames(state.modalTeam);
+			const i = games.findIndex((g) => g.round === state.modalRound);
+			const next = games[i + dir];
+			if (!next) return;
+			state.modalRound = next.round;
+			renderTeamModal();
+		}
+	}
+
+	function stepTeam(dir) {
+		const teams = state.data.teams.slice().sort((a, b) => a.name.localeCompare(b.name, "es"));
+		const i = teams.findIndex((t) => t.id === state.modalTeam);
+		const next = teams[i + dir];
+		if (!next) return;
+		openTeam(next.id, state.modalRound);
 	}
 
 	function closeModal() {
@@ -1925,6 +2149,21 @@
 				state.page = Math.max(0, state.page + Number(page.dataset.page));
 				return render();
 			}
+
+			const club = e.target.closest("[data-club]");
+			if (club) return openTeam(club.dataset.club);
+
+			const roundStep = e.target.closest("[data-round-step]");
+			if (roundStep) return stepRound(Number(roundStep.dataset.roundStep));
+
+			const roundJump = e.target.closest("[data-round-jump]");
+			if (roundJump && state.modalKind === "player") {
+				state.modalRound = Number(roundJump.dataset.roundJump);
+				return renderPlayerModal();
+			}
+
+			const teamStep = e.target.closest("[data-team-step]");
+			if (teamStep) return stepTeam(Number(teamStep.dataset.teamStep));
 
 			const player = e.target.closest("[data-player]");
 			if (player) return openPlayer(player.dataset.player);
@@ -2041,6 +2280,10 @@
 				state.fpFilter = e.target.value;
 				state.page = 0;
 				render();
+			}
+			if (e.target.id === "teamPickerModal") {
+				openTeam(e.target.value, state.modalRound);
+				return;
 			}
 			if (e.target.id === "leagueGroupSelect") {
 				state.leagueCreateGroup = e.target.value;

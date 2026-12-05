@@ -486,7 +486,10 @@ def main() -> None:
                     "gameId": game["id"],
                     "opponent": (game.get("visitante") if side == "home" else game.get("local")) or {},
                     "pts": p["pts"],
+                    "t2": p["t2"],
                     "t3": p["t3"],
+                    "tlMade": p["tlMade"],
+                    "tlAtt": p["tlAtt"],
                     "fouls": p["fouls"],
                     "fp": fp,
                 })
