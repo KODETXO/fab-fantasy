@@ -825,6 +825,13 @@ select.search option { background: #14213a; color: var(--text); }
 	letter-spacing: .05em; text-transform: uppercase;
 }
 
+.tag-live {
+	display: inline-block; padding: 1px 7px; border-radius: 99px;
+	border: 1px solid rgba(74, 222, 128, .32); background: rgba(74, 222, 128, .1);
+	color: var(--green); font-size: 10.5px; font-weight: 700;
+	letter-spacing: .05em; text-transform: uppercase;
+}
+
 .live-toolbar {
 	display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
 	color: var(--muted); font-size: 12.5px; margin-bottom: 14px;

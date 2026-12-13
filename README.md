@@ -98,6 +98,13 @@ aplazamientos), que son los que fijan el cierre del mercado. La pestaña **LIVE*
 consulta el marcador de la federación cada 30 segundos a través de `/api/live`. Guarda
 una caché en `.cache/` para no repetir peticiones.
 
+La pestaña **Jornada** también usa `/api/live`: en cuanto un partido aparece como
+final en el marcador de la federación pasa a «Últimos resultados» (con la etiqueta
+«Final») sin esperar a que el workflow publique la instantánea, y deja de estar en
+«Próxima jornada». La próxima jornada de cada grupo es la más cercana que todavía
+tenga partidos por jugar: cuando una jornada termina, la siguiente aparece sola, y
+los partidos atrasados se quedan en «Aplazados pendientes».
+
 En producción esto se hace solo: el workflow `.github/workflows/update-data.yml`
 comprueba los datos **cada 15 minutos de viernes a domingo** entre las 06:00 y las
 22:00 UTC (GitHub no admite zonas horarias en el cron), y una vez al día el resto

@@ -303,7 +303,7 @@
 		return (
 			'<section class="countdown' + (info.locked ? " locked" : "") + '">' +
 				'<div class="countdown-main">' +
-					'<span class="countdown-kicker">Cierre del mercado · J' + info.round + "</span>" +
+					'<span class="countdown-kicker">Cierre del mercado · J' + (info.targetRound || info.round) + "</span>" +
 					'<strong id="countdownText">' + countdownText(target) + "</strong>" +
 				"</div>" +
 				'<p class="countdown-note">' + (info.locked
@@ -738,10 +738,11 @@
 		return group.name.replace(/-CAD\.MAS\.FED$/i, "").replace(/^GRUPO\s+/i, "Grupo ");
 	}
 
-	function gameRow(game, played, defaultDate) {
+	function gameRow(game, played, defaultDate, nextRound) {
 		const home = game.local;
 		const away = game.visitante;
-		const postponed = (!game.played && game.round < state.data.meta.nextRound) || game.postponed;
+		const round = nextRound == null ? state.data.meta.nextRound : nextRound;
+		const postponed = (!game.played && game.round < round) || game.postponed;
 		const homeScore = game.homeScore;
 		const awayScore = game.awayScore;
 		const decided = game.played && homeScore != null && awayScore != null && homeScore !== awayScore;
@@ -762,6 +763,7 @@
 				score +
 				'<div class="' + awayCls + '" data-club="' + esc(away.id) + '" title="Ver estadísticas del equipo">' + logo(away) + "<span>" + esc(away.name) + "</span></div>" +
 				'<div class="fixture-meta">' +
+					(game.live ? '<span class="tag tag-live">Final</span>' : "") +
 					(postponed ? '<span class="tag tag-apt">Aplazado · J' + game.round + "</span>" : "") +
 					(showDate ? "<span>" + esc(fmtDay(game.date)) + "</span>" : "") +
 					(meta ? "<span>" + meta + "</span>" : "") + "</div>" +
@@ -773,8 +775,28 @@
 		return state.data.games.filter((g) => g.round === round && (!groupId || g.groupId === groupId));
 	}
 
-	function groupCard(group, round, played, defaultDate, pendingOnly) {
-		const games = gamesForRound(round, group.id).filter((g) => !pendingOnly || !g.played);
+	function todayValue() {
+		const now = new Date();
+		return Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+	}
+
+	// Próxima jornada de un grupo: la más cercana que todavía tenga partidos por
+	// jugar. Los partidos de jornadas anteriores sin jugar no la retienen (van a
+	// «Aplazados pendientes»), así la jornada avanza en cuanto termina la anterior.
+	function nextRoundFor(groupId) {
+		const done = new Set(liveFinalGames().map((g) => g.id));
+		const pending = state.data.games.filter((g) =>
+			!g.played && !done.has(g.id) && (!groupId || g.groupId === groupId));
+		if (!pending.length) return null;
+		const today = todayValue();
+		const ahead = pending.filter((g) => dateValue(g.date) >= today);
+		const pool = ahead.length ? ahead : pending;
+		return pool.reduce((min, g) => (g.round < min ? g.round : min), pool[0].round);
+	}
+
+	function groupCard(group, round, played, defaultDate, pendingOnly, excludeIds) {
+		const games = gamesForRound(round, group.id).filter((g) =>
+			!pendingOnly || (!g.played && !(excludeIds && excludeIds.has(g.id))));
 		const body = games.length
 			? games.map((g) => gameRow(g, played, defaultDate)).join("")
 			: '<div class="empty"><div class="big">🏀</div><p>' +
@@ -812,7 +834,7 @@
 						"</b><span>Tus puntos</span></div>" +
 					'<div class="hero-stat"><b style="font-size:17px">' + esc(info.lockAt ? fmtMoment(info.lockAt) : "—") +
 						"</b><span>Cierre de mercado</span></div>" +
-					'<div class="hero-stat"><b>J' + meta.nextRound + "</b><span>Próxima jornada</span></div>" +
+					'<div class="hero-stat"><b>J' + nextRoundOverall() + "</b><span>Próxima jornada</span></div>" +
 				"</div>" +
 			"</section>"
 		);
@@ -822,6 +844,13 @@
 		const meta = state.data.meta;
 		if (state.user && !state.ligaLoaded && !state.ligaLoading) {
 			loadLiga().then(() => {
+				if (state.tab === "jornada") render();
+			});
+		}
+		// El marcador de la federación adelanta los resultados: en cuanto un
+		// partido termina en LIVE entra en «Últimos resultados».
+		if (!state.liveLoaded && !state.liveLoading) {
+			loadLive(true).then(() => {
 				if (state.tab === "jornada") render();
 			});
 		}
@@ -841,8 +870,23 @@
 			);
 		}).join("");
 
+		// Cada grupo avanza a su propia jornada pendiente.
+		const liveResults = liveFinalGames();
+		const liveIds = new Set(liveResults.map((g) => g.id));
+		const groupNext = {};
+		state.data.groups.forEach((g) => { groupNext[g.id] = nextRoundFor(g.id); });
+		const nextRounds = state.data.groups.map((g) => groupNext[g.id]).filter((r) => r != null);
+		const nextRound = nextRounds.length ? Math.min.apply(null, nextRounds) : meta.nextRound;
+		const roundLabel = Array.from(new Set(nextRounds)).sort((a, b) => a - b)
+			.map((r) => "J" + r).join(" · ") || "J" + nextRound;
+		const nextDate = (state.data.games.find((g) =>
+			g.round === nextRound && !g.played && !liveIds.has(g.id)) || {}).date || "";
+
 		const postponed = state.data.games
-			.filter((g) => !g.played && g.round < meta.nextRound)
+			.filter((g) => {
+				const nr = groupNext[g.groupId];
+				return !g.played && !liveIds.has(g.id) && nr != null && g.round < nr;
+			})
 			.slice()
 			.sort((a, b) => String(a.date || "").localeCompare(String(b.date || ""), "es"));
 		const postponedHtml = postponed.length
@@ -853,39 +897,47 @@
 					if (!list.length) return "";
 					return '<section class="card"><div class="card-head"><h3>' + esc(groupName(g)) +
 						'</h3><span class="tag tag-apt">Aplazado</span></div>' +
-						'<div class="card-body">' + list.map((x) => gameRow(x, false)).join("") + "</div></section>";
+						'<div class="card-body">' + list.map((x) => gameRow(x, false, undefined, groupNext[g.id])).join("") + "</div></section>";
 				}).join("") +
 				"</div>"
 			: "";
 
 		// Últimos resultados = la última jornada jugada + los aplazados que ya se
-		// han jugado. Los partidos de jornadas anteriores no se repiten aquí.
+		// han jugado + los partidos que acaban de terminar en LIVE (se adelantan
+		// aquí en cuanto la federación los da por finales).
 		const recentGames = state.data.games
 			.filter((g) => g.played && (g.round === lastPlayed || g.postponed))
-			.slice()
-			.sort((a, b) => dateValue(b.date) - dateValue(a.date) || a.round - b.round);
+			.concat(liveResults)
+			.sort((a, b) => dateValue(b.date) - dateValue(a.date) || b.round - a.round);
+		const resultsRound = Math.max.apply(null, [lastPlayed].concat(liveResults.map((g) => g.round)));
+		const resultsDate = (recentGames.find((g) => g.round === resultsRound) || {}).date || "";
 
-		const nextGames = gamesForRound(meta.nextRound).filter((g) => !g.played);
-		const nextDate = (nextGames[0] || {}).date;
 		return (
 			renderHero() +
 			countdownCard() +
 			postponedHtml +
 			'<div class="section-head"><h2>Próxima jornada</h2>' +
-				'<span class="sub">J' + meta.nextRound + " · " + esc(fmtDay(nextDate)) + "</span></div>" +
+				'<span class="sub">' + roundLabel + (nextDate ? " · " + esc(fmtDay(nextDate)) : "") + "</span></div>" +
 			'<div class="grid-2">' +
-				state.data.groups.map((g) => groupCard(g, meta.nextRound, false, nextDate, true)).join("") +
+				state.data.groups.map((g) => {
+					const round = groupNext[g.id] != null ? groupNext[g.id] : nextRound;
+					const first = state.data.games.find((x) =>
+						x.groupId === g.id && x.round === round && !x.played && !liveIds.has(x.id));
+					return groupCard(g, round, false, first ? first.date : "", true, liveIds);
+				}).join("") +
 			"</div>" +
 
 			'<div class="section-head"><h2>Últimos resultados</h2>' +
-				'<span class="sub">J' + lastPlayed + " · " + esc(fmtDay((gamesForRound(lastPlayed)[0] || {}).date || "")) +
-				(recentGames.some((g) => g.postponed) ? " · incluye aplazados" : "") + "</span></div>" +
+				'<span class="sub">J' + resultsRound + (resultsDate ? " · " + esc(fmtDay(resultsDate)) : "") +
+				(recentGames.some((g) => g.postponed) ? " · incluye aplazados" : "") +
+				(liveResults.length ? " · en directo" : "") + "</span></div>" +
 			'<div class="grid-2">' +
 				state.data.groups.map((g) => {
 					const list = recentGames.filter((x) => x.groupId === g.id);
 					if (!list.length) return "";
+					const round = Math.max.apply(null, list.map((x) => x.round));
 					return '<section class="card"><div class="card-head"><h3>' + esc(groupName(g)) +
-						'</h3><span class="tag">J' + lastPlayed + '</span></div>' +
+						'</h3><span class="tag">J' + round + '</span></div>' +
 						'<div class="card-body">' + list.map((x) => gameRow(x, true, "")).join("") + "</div></section>";
 				}).join("") +
 			"</div>" +
@@ -939,6 +991,51 @@
 
 	function normName(value) {
 		return String(value || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+	}
+
+	function nextRoundOverall() {
+		const rounds = state.data.groups.map((g) => nextRoundFor(g.id)).filter((r) => r != null);
+		return rounds.length ? Math.min.apply(null, rounds) : state.data.meta.nextRound;
+	}
+
+	// «Dom 13/12 12:30» → «13/12/2026»: la fecha real en la que se jugó.
+	function liveDate(value) {
+		const m = String(value || "").match(/(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?/);
+		if (!m) return "";
+		const rawYear = m[3] ? Number(m[3]) : new Date().getFullYear();
+		return Number(m[1]) + "/" + Number(m[2]) + "/" + (rawYear < 100 ? 2000 + rawYear : rawYear);
+	}
+
+	// Partidos que ya han terminado en el marcador de la federación pero que la
+	// instantánea todavía no recoge como jugados. Se adelantan a «Últimos
+	// resultados» con el marcador real, sin esperar al workflow.
+	function liveFinalGames() {
+		const out = [];
+		for (const match of state.liveMatches || []) {
+			if (match.status !== "final" || !match.local || !match.away) continue;
+			if (match.local.score == null || match.away.score == null) continue;
+			const home = normName(match.local.name);
+			const away = normName(match.away.name);
+			const game = state.data.games
+				.filter((g) => g.local && g.visitante &&
+					normName(g.local.name) === home && normName(g.visitante.name) === away)
+				.find((g) => !g.played);
+			if (!game) continue;
+			out.push(Object.assign({}, game, {
+				played: true,
+				live: true,
+				homeScore: match.local.score,
+				awayScore: match.away.score,
+				date: liveDate(match.date) || game.date,
+			}));
+		}
+		return out;
+	}
+
+	function liveSignature() {
+		return (state.liveMatches || []).map((m) =>
+			[m.status, m.local && m.local.name, m.local && m.local.score, m.away && m.away.score].join(":")
+		).join("|");
 	}
 
 	// La federación manda escudo en el marcador: si no llega, se usa el del club local.
@@ -995,8 +1092,9 @@
 				if (state.tab === "live") render();
 			});
 		}
-		const order = { live: 0, pending: 1, postponed: 2, final: 3 };
-		const matches = (state.liveMatches || []).slice().sort((a, b) => {
+		const order = { live: 0, pending: 1, postponed: 2 };
+		// Los partidos terminados no se quedan aquí: pasan a «Últimos resultados».
+		const matches = (state.liveMatches || []).filter((m) => m.status !== "final").sort((a, b) => {
 			const byStatus = (order[a.status] == null ? 9 : order[a.status]) - (order[b.status] == null ? 9 : order[b.status]);
 			if (byStatus) return byStatus;
 			const byDate = String(a.date || "").localeCompare(String(b.date || ""), "es");
@@ -1012,7 +1110,7 @@
 				: matches.length
 					? '<div class="live-grid">' + matches.map(liveMatchCard).join("") + "</div>"
 					: '<div class="empty"><div class="big">🏀</div><p>No hay partidos en directo ahora mismo.</p>' +
-						'<p class="dim">Este marcador se actualiza cada 30 segundos.</p></div>';
+						'<p class="dim">Los partidos terminados pasan a «Últimos resultados». Este marcador se actualiza cada 30 segundos.</p></div>';
 		return (
 			'<div class="section-head"><h2>LIVE</h2><span class="sub">' +
 				(liveCount ? liveCount + (liveCount === 1 ? " partido en directo" : " partidos en directo") : "Marcador de la federación") +
@@ -1030,11 +1128,14 @@
 	function startLiveTimer() {
 		clearInterval(liveTimer);
 		liveTimer = null;
-		if (state.tab !== "live") return;
+		if (state.tab !== "live" && state.tab !== "jornada") return;
 		liveTimer = setInterval(async () => {
-			if (state.tab !== "live" || state.liveLoading) return;
+			if ((state.tab !== "live" && state.tab !== "jornada") || state.liveLoading) return;
+			const before = liveSignature();
 			await loadLive(true);
-			if (state.tab === "live") render();
+			if (state.tab !== "live" && state.tab !== "jornada") return;
+			// En «jornada» solo se repinta cuando cambia algún resultado.
+			if (state.tab === "live" || liveSignature() !== before) render();
 		}, 30000);
 	}
 
