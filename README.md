@@ -105,6 +105,12 @@ final en el marcador de la federación pasa a «Últimos resultados» (con la et
 tenga partidos por jugar: cuando una jornada termina, la siguiente aparece sola, y
 los partidos atrasados se quedan en «Aplazados pendientes».
 
+Al pulsar cualquier partido se abre su ficha: marcador y pista, comparativa «cara a
+cara» de los dos equipos (puntos, triples, tiros libres, faltas y fantasy) y la
+tabla de cada jugador en ese partido. En los partidos que aún no se han jugado la
+comparativa es de la temporada, y en los que acaban de terminar en LIVE se muestra
+el marcador del directo mientras llega el acta.
+
 En producción esto se hace solo: el workflow `.github/workflows/update-data.yml`
 comprueba los datos **cada 15 minutos de viernes a domingo** entre las 06:00 y las
 22:00 UTC (GitHub no admite zonas horarias en el cron), y una vez al día el resto

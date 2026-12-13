@@ -47,6 +47,7 @@
 		modalPlayer: null,
 		modalTeam: null,
 		modalRound: null,
+		modalGame: null,
 	};
 
 	let squad = { id: null, name: "Mi quinteto", groupId: null, players: [], captain: null };
@@ -758,7 +759,7 @@
 		].filter(Boolean).join(" · ");
 		const showDate = Boolean(game.date) && game.date !== defaultDate;
 		return (
-			'<div class="fixture">' +
+			'<div class="fixture" data-game="' + esc(game.id) + '" title="Ver estadísticas del partido">' +
 				'<div class="' + homeCls + '" data-club="' + esc(home.id) + '" title="Ver estadísticas del equipo">' + logo(home) + "<span>" + esc(home.name) + "</span></div>" +
 				score +
 				'<div class="' + awayCls + '" data-club="' + esc(away.id) + '" title="Ver estadísticas del equipo">' + logo(away) + "<span>" + esc(away.name) + "</span></div>" +
@@ -2140,6 +2141,156 @@
 			'<div class="toolbar" style="margin-top:16px"><button class="btn btn-ghost" data-close>Cerrar</button></div>';
 	}
 
+	// ------------------------------------------------------- ficha de partido
+	function openGame(id) {
+		if (!gameById(id)) return;
+		state.modalKind = "game";
+		state.modalGame = id;
+		state.modalPlayer = null;
+		state.modalTeam = null;
+		renderGameModal();
+		openModal();
+	}
+
+	// Estadísticas de cada jugador en ese partido, sacadas de su log por gameId.
+	function gameBox(teamId, gameId) {
+		return state.data.players
+			.filter((p) => p.teamId === teamId)
+			.map((p) => {
+				const line = (p.log || []).find((l) => l.gameId === gameId);
+				return line ? { player: p, line } : null;
+			})
+			.filter(Boolean)
+			.sort((a, b) => b.line.fp - a.line.fp || b.line.pts - a.line.pts);
+	}
+
+	function boxTotals(box) {
+		return box.reduce((acc, row) => {
+			acc.pts += row.line.pts || 0;
+			acc.t2 += row.line.t2 || 0;
+			acc.t3 += row.line.t3 || 0;
+			acc.tl += row.line.tlMade || 0;
+			acc.fouls += row.line.fouls || 0;
+			acc.fp += row.line.fp || 0;
+			return acc;
+		}, { pts: 0, t2: 0, t3: 0, tl: 0, fouls: 0, fp: 0 });
+	}
+
+	function h2hRow(label, home, away, digits) {
+		const text = (v) => fmt(v, digits == null ? 0 : digits);
+		return '<div class="h2h-row">' +
+			'<b class="' + (home > away ? "lead" : "") + '">' + text(home) + "</b>" +
+			"<span>" + label + "</span>" +
+			'<b class="' + (away > home ? "lead" : "") + '">' + text(away) + "</b>" +
+			"</div>";
+	}
+
+	function boxTable(box) {
+		if (!box.length) return '<p class="dim" style="padding:10px 0">Sin estadísticas individuales.</p>';
+		const rows = box.map((row) =>
+			"<tr>" +
+				'<td class="left"><div class="player-cell" data-player="' + esc(row.player.id) + '" title="Ver ficha del jugador">' +
+					'<div><span class="name">' + esc(row.player.name) + '</span>' +
+					'<span class="sub">#' + row.player.dorsal + "</span></div></div></td>" +
+				"<td>" + (row.line.pts || 0) + "</td>" +
+				"<td>" + (row.line.t2 || 0) + "</td>" +
+				"<td>" + (row.line.t3 || 0) + "</td>" +
+				'<td class="dim">' + (row.line.tlMade || 0) + "/" + (row.line.tlAtt || 0) + "</td>" +
+				"<td>" + (row.line.fouls || 0) + "</td>" +
+				'<td class="pts-strong">' + fmt(row.line.fp) + "</td>" +
+			"</tr>"
+		).join("");
+		const totals = boxTotals(box);
+		return '<div class="table-wrap"><table class="data box">' +
+			'<thead><tr><th class="left">Jugador</th><th>PTS</th><th>T2</th><th>T3</th><th>TL</th><th>F</th><th>FP</th></tr></thead>' +
+			"<tbody>" + rows +
+				'<tr class="totals"><td class="left">Total</td><td>' + totals.pts + "</td><td>" + totals.t2 +
+				"</td><td>" + totals.t3 + "</td><td>" + totals.tl + "</td><td>" + totals.fouls +
+				"</td><td>" + fmt(totals.fp) + "</td></tr>" +
+			"</tbody></table></div>";
+	}
+
+	function renderGameModal() {
+		const base = gameById(state.modalGame);
+		if (!base) return;
+		// Un partido que acaba de terminar en LIVE todavía no está en la instantánea.
+		const live = liveFinalGames().find((g) => g.id === base.id);
+		const game = live || base;
+		const played = Boolean(game.played);
+		const group = state.data.groups.find((g) => g.id === game.groupId);
+		const homeWin = played && game.homeScore != null && game.homeScore > game.awayScore;
+		const awayWin = played && game.awayScore != null && game.awayScore > game.homeScore;
+		const side = (team, win) =>
+			'<div class="match-side' + (win ? " win" : "") + '" data-club="' + esc(team.id) + '" title="Ver ficha del equipo">' +
+				logo(team, "lg") + "<span>" + esc(team.name) + "</span></div>";
+		const dateText = [fmtDay(game.date), game.time ? game.time + " h" : ""].filter(Boolean).join(" · ");
+		const score = played
+			? '<div class="match-score"><span class="nums"><b>' + game.homeScore + "</b><i>·</i><b>" +
+				game.awayScore + "</b></span><small>" + esc(dateText) + "</small></div>"
+			: '<div class="match-score"><span class="nums"><b class="vs">vs</b></span><small>' +
+				esc(dateText || "Fecha sin confirmar") + "</small></div>";
+
+		const tags = [
+			"J" + game.round,
+			group ? groupName(group) : "",
+			game.venue || "",
+			game.postponed ? "Aplazado" : "",
+			live ? "Final · en directo" : "",
+		].filter(Boolean);
+
+		const homeBox = played ? gameBox(game.local.id, game.id) : [];
+		const awayBox = played ? gameBox(game.visitante.id, game.id) : [];
+		const homeTotals = boxTotals(homeBox);
+		const awayTotals = boxTotals(awayBox);
+		const hasBox = homeBox.length + awayBox.length > 0;
+
+		const boxHtml = hasBox
+			? '<div class="section-head" style="margin:20px 0 10px"><h3 style="font-size:18px;margin:0">Cara a cara</h3>' +
+				'<span class="sub">Totales del partido</span></div>' +
+				'<div class="h2h">' +
+				h2hRow("Puntos", homeTotals.pts, awayTotals.pts) +
+				h2hRow("Canastas de 2", homeTotals.t2, awayTotals.t2) +
+				h2hRow("Triples", homeTotals.t3, awayTotals.t3) +
+				h2hRow("Tiros libres", homeTotals.tl, awayTotals.tl) +
+				h2hRow("Faltas", homeTotals.fouls, awayTotals.fouls) +
+				h2hRow("Puntos fantasy", homeTotals.fp, awayTotals.fp, 1) +
+				"</div>" +
+				'<div class="section-head" style="margin:20px 0 10px"><h3 style="font-size:18px;margin:0">Estadísticas por jugador</h3>' +
+				'<span class="sub">Pulsa un jugador para ver su temporada</span></div>' +
+				'<div class="grid-2">' +
+					'<section class="card"><div class="card-head"><h3>' + esc(game.local.name) + '</h3><span class="tag">' + game.homeScore + '</span></div>' +
+						'<div class="card-body">' + boxTable(homeBox) + "</div></section>" +
+					'<section class="card"><div class="card-head"><h3>' + esc(game.visitante.name) + '</h3><span class="tag">' + game.awayScore + '</span></div>' +
+						'<div class="card-body">' + boxTable(awayBox) + "</div></section>" +
+				"</div>"
+			: played
+				? '<div class="alert" style="margin-top:16px"><b>Marcador del directo.</b> El acta de este partido todavía no está publicada, así que aún no hay estadísticas individuales. En unos minutos estarán aquí.</div>'
+				: (function () {
+					const row = (teamId) => (teamStanding(teamId) || {}).row || null;
+					const home = row(game.local.id);
+					const away = row(game.visitante.id);
+					if (!home || !away) return '<p class="dim" style="margin-top:14px">Este partido todavía no se ha jugado.</p>';
+					const media = (r) => (r.played ? r.for / r.played : 0);
+					return '<div class="section-head" style="margin:20px 0 10px"><h3 style="font-size:18px;margin:0">Cara a cara de la temporada</h3>' +
+						'<span class="sub">Aún no se ha jugado</span></div>' +
+						'<div class="h2h">' +
+						h2hRow("Partidos jugados", home.played, away.played) +
+						h2hRow("Ganados", home.won, away.won) +
+						h2hRow("Puntos a favor", home.for, away.for) +
+						h2hRow("Puntos en contra", home.against, away.against) +
+						h2hRow("Media anotada", media(home), media(away), 1) +
+						"</div>";
+				})();
+
+		$("#modalBody").innerHTML =
+			'<div class="match-hero">' + side(game.local, homeWin) + score + side(game.visitante, awayWin) + "</div>" +
+			'<div class="round-meta" style="margin-top:0">' +
+				tags.map((t) => "<span>" + esc(t) + "</span>").join("") + "</div>" +
+			boxHtml +
+			'<div class="toolbar" style="margin-top:18px">' +
+				'<button class="btn btn-ghost" data-close>Cerrar</button></div>';
+	}
+
 	function stepRound(dir) {
 		if (state.modalKind === "player") {
 			const p = playerById(state.modalPlayer);
@@ -2261,6 +2412,9 @@
 
 			const club = e.target.closest("[data-club]");
 			if (club) return openTeam(club.dataset.club);
+
+			const gameEl = e.target.closest("[data-game]");
+			if (gameEl) return openGame(gameEl.dataset.game);
 
 			const roundStep = e.target.closest("[data-round-step]");
 			if (roundStep) return stepRound(Number(roundStep.dataset.roundStep));
