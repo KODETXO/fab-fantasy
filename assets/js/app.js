@@ -903,10 +903,15 @@
 			: "";
 
 		// Últimos resultados = la última jornada jugada + los aplazados que ya se
-		// han jugado + los partidos que acaban de terminar en LIVE (se adelantan
+		// han jugado + los partidos de jornadas anteriores que se han jugado en
+		// estas mismas fechas + los que acaban de terminar en LIVE (se adelantan
 		// aquí en cuanto la federación los da por finales).
+		const lastRoundStart = state.data.games
+			.filter((g) => g.round === lastPlayed)
+			.reduce((min, g) => { const v = dateValue(g.date); return v && (!min || v < min) ? v : min; }, 0);
 		const recentGames = state.data.games
-			.filter((g) => g.played && (g.round === lastPlayed || g.postponed))
+			.filter((g) => g.played && (g.round === lastPlayed || g.postponed ||
+				(lastRoundStart && dateValue(g.date) >= lastRoundStart)))
 			.concat(liveResults)
 			.sort((a, b) => dateValue(b.date) - dateValue(a.date) || b.round - a.round);
 		const resultsRound = Math.max.apply(null, [lastPlayed].concat(liveResults.map((g) => g.round)));
