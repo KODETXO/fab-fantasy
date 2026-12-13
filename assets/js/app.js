@@ -1015,18 +1015,24 @@
 	// Partidos que ya han terminado en el marcador de la federación pero que la
 	// instantánea todavía no recoge como jugados. Se adelantan a «Últimos
 	// resultados» con el marcador real, sin esperar al workflow.
+	// El marcador de la federación no trae el id del calendario: se empareja por
+	// los nombres de los dos equipos (y se prefiere el partido aún sin jugar).
+	function dataGameForLive(match) {
+		if (!match || !match.local || !match.away) return null;
+		const home = normName(match.local.name);
+		const away = normName(match.away.name);
+		const pool = state.data.games.filter((g) => g.local && g.visitante &&
+			normName(g.local.name) === home && normName(g.visitante.name) === away);
+		return pool.find((g) => !g.played) || pool[0] || null;
+	}
+
 	function liveFinalGames() {
 		const out = [];
 		for (const match of state.liveMatches || []) {
-			if (match.status !== "final" || !match.local || !match.away) continue;
+			if (match.status !== "final") continue;
 			if (match.local.score == null || match.away.score == null) continue;
-			const home = normName(match.local.name);
-			const away = normName(match.away.name);
-			const game = state.data.games
-				.filter((g) => g.local && g.visitante &&
-					normName(g.local.name) === home && normName(g.visitante.name) === away)
-				.find((g) => !g.played);
-			if (!game) continue;
+			const game = dataGameForLive(match);
+			if (!game || game.played) continue;
 			out.push(Object.assign({}, game, {
 				played: true,
 				live: true,
@@ -1073,8 +1079,10 @@
 				"<span>" + esc(side.name) + "</span></div>" + score + "</div>"
 			);
 		};
+		const game = dataGameForLive(match);
 		return (
-			'<article class="live-match' + (isLive ? " is-live" : isFinal ? " is-final" : "") + '">' +
+			'<article class="live-match' + (isLive ? " is-live" : isFinal ? " is-final" : "") + '"' +
+				(game ? ' data-game="' + esc(game.id) + '" title="Ver ficha del partido"' : "") + ">" +
 				'<div class="live-match-top">' +
 					'<span class="live-group">' + esc(liveGroupName(match.group)) + "</span>" +
 					'<span class="live-badge">' + (isLive ? "<i></i>" : "") + esc(status) + "</span>" +
@@ -2223,9 +2231,18 @@
 	function renderGameModal() {
 		const base = gameById(state.modalGame);
 		if (!base) return;
-		// Un partido que acaba de terminar en LIVE todavía no está en la instantánea.
-		const live = liveFinalGames().find((g) => g.id === base.id);
-		const game = live || base;
+		// El marcador de la federación adelanta el resultado y el estado del partido.
+		const liveMatch = (state.liveMatches || []).find((m) =>
+			(m.status === "live" || m.status === "final") && (dataGameForLive(m) || {}).id === base.id);
+		const inPlay = Boolean(liveMatch && liveMatch.status === "live" && !base.played);
+		const game = !base.played && liveMatch && liveMatch.local && liveMatch.away
+			? Object.assign({}, base, {
+				played: liveMatch.status === "final",
+				live: liveMatch.status === "final",
+				homeScore: liveMatch.local.score,
+				awayScore: liveMatch.away.score,
+			})
+			: base;
 		const played = Boolean(game.played);
 		const group = state.data.groups.find((g) => g.id === game.groupId);
 		const homeWin = played && game.homeScore != null && game.homeScore > game.awayScore;
@@ -2234,8 +2251,8 @@
 			'<div class="match-side' + (win ? " win" : "") + '" data-club="' + esc(team.id) + '" title="Ver ficha del equipo">' +
 				logo(team, "lg") + "<span>" + esc(team.name) + "</span></div>";
 		const dateText = [fmtDay(game.date), game.time ? game.time + " h" : ""].filter(Boolean).join(" · ");
-		const score = played
-			? '<div class="match-score"><span class="nums"><b>' + game.homeScore + "</b><i>·</i><b>" +
+		const score = played || inPlay
+			? '<div class="match-score"><span class="nums"><b>' + (game.homeScore == null ? "–" : game.homeScore) + "</b><i>·</i><b>" +
 				game.awayScore + "</b></span><small>" + esc(dateText) + "</small></div>"
 			: '<div class="match-score"><span class="nums"><b class="vs">vs</b></span><small>' +
 				esc(dateText || "Fecha sin confirmar") + "</small></div>";
@@ -2245,7 +2262,7 @@
 			group ? groupName(group) : "",
 			game.venue || "",
 			game.postponed ? "Aplazado" : "",
-			live ? "Final · en directo" : "",
+			inPlay ? "En directo" : game.live ? "Final · en directo" : "",
 		].filter(Boolean);
 
 		const homeBox = played ? gameBox(game.local.id, game.id) : [];
@@ -2273,24 +2290,26 @@
 					'<section class="card"><div class="card-head"><h3>' + esc(game.visitante.name) + '</h3><span class="tag">' + game.awayScore + '</span></div>' +
 						'<div class="card-body">' + boxTable(awayBox) + "</div></section>" +
 				"</div>"
-			: played
-				? '<div class="alert" style="margin-top:16px"><b>Marcador del directo.</b> El acta de este partido todavía no está publicada, así que aún no hay estadísticas individuales. En unos minutos estarán aquí.</div>'
-				: (function () {
-					const row = (teamId) => (teamStanding(teamId) || {}).row || null;
-					const home = row(game.local.id);
-					const away = row(game.visitante.id);
-					if (!home || !away) return '<p class="dim" style="margin-top:14px">Este partido todavía no se ha jugado.</p>';
-					const media = (r) => (r.played ? r.for / r.played : 0);
-					return '<div class="section-head" style="margin:20px 0 10px"><h3 style="font-size:18px;margin:0">Cara a cara de la temporada</h3>' +
-						'<span class="sub">Aún no se ha jugado</span></div>' +
-						'<div class="h2h">' +
-						h2hBar("Partidos jugados", home.played, away.played) +
-						h2hBar("Ganados", home.won, away.won) +
-						h2hBar("Puntos a favor", home.for, away.for) +
-						h2hBar("Puntos en contra", home.against, away.against) +
-						h2hBar("Media anotada", media(home), media(away), 1) +
-						"</div>";
-				})();
+			: inPlay
+				? '<div class="alert" style="margin-top:16px"><b>Partido en juego.</b> El marcador se actualiza cada 30 segundos desde la federación; las estadísticas de cada jugador aparecerán al terminar.</div>'
+				: played
+					? '<div class="alert" style="margin-top:16px"><b>Marcador del directo.</b> El acta de este partido todavía no está publicada, así que aún no hay estadísticas individuales. En unos minutos estarán aquí.</div>'
+					: (function () {
+						const row = (teamId) => (teamStanding(teamId) || {}).row || null;
+						const home = row(game.local.id);
+						const away = row(game.visitante.id);
+						if (!home || !away) return '<p class="dim" style="margin-top:14px">Este partido todavía no se ha jugado.</p>';
+						const media = (r) => (r.played ? r.for / r.played : 0);
+						return '<div class="section-head" style="margin:20px 0 10px"><h3 style="font-size:18px;margin:0">Cara a cara de la temporada</h3>' +
+							'<span class="sub">Aún no se ha jugado</span></div>' +
+							'<div class="h2h">' +
+							h2hBar("Partidos jugados", home.played, away.played) +
+							h2hBar("Ganados", home.won, away.won) +
+							h2hBar("Puntos a favor", home.for, away.for) +
+							h2hBar("Puntos en contra", home.against, away.against) +
+							h2hBar("Media anotada", media(home), media(away), 1) +
+							"</div>";
+					})();
 
 		$("#modalBody").innerHTML =
 			'<div class="match-hero">' + side(game.local, homeWin) + score + side(game.visitante, awayWin) + "</div>" +
