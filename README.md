@@ -106,7 +106,7 @@ tenga partidos por jugar: cuando una jornada termina, la siguiente aparece sola,
 los partidos atrasados se quedan en «Aplazados pendientes».
 
 Al pulsar cualquier partido se abre su ficha: marcador y pista, comparativa «cara a
-cara» de los dos equipos (puntos, triples, tiros libres, faltas y fantasy) y la
+cara» de los dos equipos en barras (puntos, triples, tiros libres, faltas y fantasy) y la
 tabla de cada jugador en ese partido. En los partidos que aún no se han jugado la
 comparativa es de la temporada, y en los que acaban de terminar en LIVE se muestra
 el marcador del directo mientras llega el acta.

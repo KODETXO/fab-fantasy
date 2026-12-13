@@ -2114,6 +2114,8 @@
 				"<div><span>DIF</span><b>" + diffLabel + "</b></div>" +
 				"<div><span>PPP</span><b>" + fmt(ppg) + "</b></div>" +
 			"</div>" +
+			'<div class="h2h" style="margin:-8px 0 16px">' +
+				h2hBar("Puntos a favor / en contra", pf, pc) + "</div>" +
 			'<div class="round-meta" style="margin:-6px 0 14px"><span>Racha</span><span class="form-list">' +
 				(form || '<span class="dim">—</span>') + "</span></div>" +
 			'<div class="team-nav-row">' +
@@ -2176,13 +2178,21 @@
 		}, { pts: 0, t2: 0, t3: 0, tl: 0, fouls: 0, fp: 0 });
 	}
 
-	function h2hRow(label, home, away, digits) {
+	// Comparativa de equipo en gráfico: la barra se reparte entre los dos equipos.
+	function h2hBar(label, home, away, digits) {
 		const text = (v) => fmt(v, digits == null ? 0 : digits);
-		return '<div class="h2h-row">' +
-			'<b class="' + (home > away ? "lead" : "") + '">' + text(home) + "</b>" +
-			"<span>" + label + "</span>" +
-			'<b class="' + (away > home ? "lead" : "") + '">' + text(away) + "</b>" +
-			"</div>";
+		const total = home + away;
+		const pct = total > 0 ? (home / total) * 100 : 50;
+		return '<div class="chart-row">' +
+			'<div class="chart-top">' +
+				'<b class="' + (home > away ? "lead" : "") + '">' + text(home) + "</b>" +
+				"<span>" + label + "</span>" +
+				'<b class="' + (away > home ? "lead" : "") + '">' + text(away) + "</b>" +
+			"</div>" +
+			'<div class="chart-track">' +
+				'<i class="home" style="width:' + pct.toFixed(1) + '%"></i>' +
+				'<i class="away" style="width:' + (100 - pct).toFixed(1) + '%"></i>' +
+			"</div></div>";
 	}
 
 	function boxTable(box) {
@@ -2248,12 +2258,12 @@
 			? '<div class="section-head" style="margin:20px 0 10px"><h3 style="font-size:18px;margin:0">Cara a cara</h3>' +
 				'<span class="sub">Totales del partido</span></div>' +
 				'<div class="h2h">' +
-				h2hRow("Puntos", homeTotals.pts, awayTotals.pts) +
-				h2hRow("Canastas de 2", homeTotals.t2, awayTotals.t2) +
-				h2hRow("Triples", homeTotals.t3, awayTotals.t3) +
-				h2hRow("Tiros libres", homeTotals.tl, awayTotals.tl) +
-				h2hRow("Faltas", homeTotals.fouls, awayTotals.fouls) +
-				h2hRow("Puntos fantasy", homeTotals.fp, awayTotals.fp, 1) +
+				h2hBar("Puntos", homeTotals.pts, awayTotals.pts) +
+				h2hBar("Canastas de 2", homeTotals.t2, awayTotals.t2) +
+				h2hBar("Triples", homeTotals.t3, awayTotals.t3) +
+				h2hBar("Tiros libres", homeTotals.tl, awayTotals.tl) +
+				h2hBar("Faltas", homeTotals.fouls, awayTotals.fouls) +
+				h2hBar("Puntos fantasy", homeTotals.fp, awayTotals.fp, 1) +
 				"</div>" +
 				'<div class="section-head" style="margin:20px 0 10px"><h3 style="font-size:18px;margin:0">Estadísticas por jugador</h3>' +
 				'<span class="sub">Pulsa un jugador para ver su temporada</span></div>' +
@@ -2274,11 +2284,11 @@
 					return '<div class="section-head" style="margin:20px 0 10px"><h3 style="font-size:18px;margin:0">Cara a cara de la temporada</h3>' +
 						'<span class="sub">Aún no se ha jugado</span></div>' +
 						'<div class="h2h">' +
-						h2hRow("Partidos jugados", home.played, away.played) +
-						h2hRow("Ganados", home.won, away.won) +
-						h2hRow("Puntos a favor", home.for, away.for) +
-						h2hRow("Puntos en contra", home.against, away.against) +
-						h2hRow("Media anotada", media(home), media(away), 1) +
+						h2hBar("Partidos jugados", home.played, away.played) +
+						h2hBar("Ganados", home.won, away.won) +
+						h2hBar("Puntos a favor", home.for, away.for) +
+						h2hBar("Puntos en contra", home.against, away.against) +
+						h2hBar("Media anotada", media(home), media(away), 1) +
 						"</div>";
 				})();
 
