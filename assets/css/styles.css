@@ -129,14 +129,15 @@ h1, h2, h3, h4 {
 .tab[data-tab="live"] .tab-icon { color: var(--red); }
 .tab[data-tab="live"].active .tab-icon { color: #171003; }
 .tab-label { line-height: 1; }
-.tab-center { padding: 5px 14px 5px 5px; border-radius: 999px; }
+.tab-center { padding: 4px 14px 4px 4px; border-radius: 999px; }
 .tab-center .tab-icon {
-	width: 36px; height: 36px; border-radius: 50%;
-	background: rgba(255, 122, 26, .14); color: var(--accent-2);
+	width: 42px; height: 42px; border-radius: 50%;
+	background: linear-gradient(135deg, var(--accent-2), var(--accent)); color: #171003;
+	opacity: 1;
 }
-.tab-center .tab-icon svg { width: 27px; height: 27px; }
-.tab-center:hover .tab-icon { background: rgba(255, 122, 26, .22); color: var(--accent-2); }
-.tab-center.active .tab-icon { background: transparent; color: #171003; }
+.tab-center .tab-icon svg { width: 33px; height: 33px; }
+.tab-center:hover .tab-icon { background: linear-gradient(135deg, var(--accent-2), var(--accent)); color: #171003; }
+.tab-center.active .tab-icon { background: linear-gradient(135deg, var(--accent-2), var(--accent)); color: #171003; }
 .tab-badge {
 	font-size: 11px; font-weight: 700;
 	background: rgba(255, 255, 255, .14);
@@ -1011,22 +1012,23 @@ select.search option { background: #14213a; color: var(--text); }
 	.tab[data-tab="live"].active .tab-icon { color: var(--red); }
 	.tab-center { overflow: visible; padding: 8px 2px; border-radius: 10px; }
 	.tab-center .tab-icon {
-		width: 48px; height: 48px;
-		margin-top: -18px;
-		background: linear-gradient(180deg, var(--panel-2), var(--panel));
-		border: 1px solid rgba(255, 122, 26, .45);
-		color: var(--accent-2);
+		width: 54px; height: 54px;
+		margin-top: -20px;
+		background: linear-gradient(135deg, var(--accent-2), var(--accent));
+		border: 0;
+		color: #171003;
+		opacity: 1;
 		box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
 	}
-	.tab-center .tab-icon svg { width: 35px; height: 35px; }
-	.tab-center:hover .tab-icon { background: linear-gradient(180deg, var(--panel-2), var(--panel)); color: var(--accent-2); }
+	.tab-center .tab-icon svg { width: 42px; height: 42px; }
+	.tab-center:hover .tab-icon { background: linear-gradient(135deg, var(--accent-2), var(--accent)); color: #171003; }
 	.tab-center.active { background: transparent; box-shadow: none; }
 	.tab-center.active .tab-icon { background: linear-gradient(135deg, var(--accent-2), var(--accent)); color: #171003; border-color: transparent; }
 	.tab-badge {
 		position: absolute; top: 2px; right: calc(50% - 26px);
 		font-size: 9px; padding: 0 4px; line-height: 1.5;
 	}
-	.tab-center .tab-badge { top: -18px; right: calc(50% - 28px); }
+	.tab-center .tab-badge { top: -20px; right: calc(50% - 31px); }
 	.toast { bottom: calc(86px + env(safe-area-inset-bottom, 0px)); }
 }
 
