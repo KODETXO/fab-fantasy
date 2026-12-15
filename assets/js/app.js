@@ -974,6 +974,7 @@
 		try {
 			const data = await api("/live");
 			state.liveMatches = Array.isArray(data.matches) ? data.matches : [];
+			applyLiveSchedule();
 			state.liveUpdatedAt = data.updatedAt || new Date().toISOString();
 			state.liveError = "";
 		} catch (err) {
@@ -1046,8 +1047,27 @@
 
 	function liveSignature() {
 		return (state.liveMatches || []).map((m) =>
-			[m.status, m.local && m.local.name, m.local && m.local.score, m.away && m.away.score].join(":")
+			[m.status, m.local && m.local.name, m.local && m.local.score,
+				m.away && m.away.name, m.away && m.away.score,
+				m.date || "", m.time || "", m.venue || ""].join(":")
 		).join("|");
+	}
+
+	// La jornada de la federación trae la fecha, la hora y el campo reales de
+	// los próximos partidos. Se vuelcan en el calendario para que «Jornadas», la
+	// portada y el cierre del mercado no esperen a la siguiente actualización.
+	function applyLiveSchedule() {
+		for (const match of state.liveMatches || []) {
+			if (match.status !== "pending" && match.status !== "postponed") continue;
+			const game = dataGameForLive(match);
+			if (!game || game.played) continue;
+			const date = liveDate(match.date);
+			if (date) game.date = date;
+			const time = (match.time || "").slice(0, 5);
+			if (time) game.time = time;
+			if (match.venue) game.venue = match.venue;
+			if (match.status === "postponed") game.postponed = true;
+		}
 	}
 
 	// La federación manda escudo en el marcador: si no llega, se usa el del club local.

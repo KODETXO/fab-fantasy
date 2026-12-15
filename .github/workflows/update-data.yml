@@ -79,6 +79,16 @@ jobs:
                   for g in doc.get("games", [])
               }
 
+          def schedule(doc):
+              return {
+                  g["id"]: (
+                      g.get("round"), g.get("date"), g.get("time"),
+                      g.get("venue"), bool(g.get("postponed")),
+                  )
+                  for g in doc.get("games", [])
+                  if not g.get("played")
+              }
+
           before, after = results(old), results(new)
           # Un partido "acaba" cuando pasa a jugado o cuando cambia su marcador.
           finished = [
@@ -89,16 +99,21 @@ jobs:
                   or before[gid][2:] != (home, away)
               )
           ]
+          # La fecha, la hora y el campo de los próximos partidos también se publican.
+          rescheduled = schedule(old) != schedule(new)
 
-          if not finished:
-              print("Ningún partido nuevo ha terminado; no hay nada que publicar.")
+          if not finished and not rescheduled:
+              print("Ningún partido nuevo ha terminado ni hay cambios de horario; no hay nada que publicar.")
               sys.exit(0)
 
-          rounds = sorted({after[gid][0] for gid in finished})
-          print(f"{len(finished)} partido(s) terminado(s) en la J{','.join(map(str, rounds))}: se publica.")
-          for gid in finished:
-              rnd, _, home, away = after[gid]
-              print(f"  J{rnd} {gid}: {home}-{away}")
+          if finished:
+              rounds = sorted({after[gid][0] for gid in finished})
+              print(f"{len(finished)} partido(s) terminado(s) en la J{','.join(map(str, rounds))}: se publica.")
+              for gid in finished:
+                  rnd, _, home, away = after[gid]
+                  print(f"  J{rnd} {gid}: {home}-{away}")
+          if rescheduled:
+              print("Cambios de fecha, hora o campo en los próximos partidos: se publica.")
           open(".deploy", "w", encoding="utf-8").write("1")
           PY
 

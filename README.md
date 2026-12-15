@@ -105,6 +105,11 @@ final en el marcador de la federación pasa a «Últimos resultados» (con la et
 tenga partidos por jugar: cuando una jornada termina, la siguiente aparece sola, y
 los partidos atrasados se quedan en «Aplazados pendientes».
 
+`/api/live` también trae la fecha, la hora y el campo de los próximos partidos: en
+cuanto la federación los publica se vuelcan en «Jornada» (y en la portada), sin
+esperar a la siguiente actualización de datos. El workflow también publica los
+cambios de fecha, hora o campo aunque todavía no haya terminado ningún partido.
+
 Al pulsar cualquier partido se abre su ficha: marcador y pista, comparativa «cara a
 cara» de los dos equipos en barras (puntos, triples, tiros libres, faltas y fantasy) y la
 tabla de cada jugador en ese partido. En los partidos que aún no se han jugado la
